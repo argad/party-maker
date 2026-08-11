@@ -1,3 +1,15 @@
 # Паки вопросов — большие бинарники, в историю не кладём.
 # docs/test.siq нужен локально как фикстура для тестов парсера, см. docs/tech.md
 *.siq
+
+# Зависимости и сборка фронта.
+node_modules/
+
+# Собранный фронт: генерируется npm run build и вшивается go:embed.
+# .gitkeep остаётся, иначе go:embed не найдёт папку на свежем клоне.
+/internal/web/dist/*
+!/internal/web/dist/.gitkeep
+
+# Скомпилированные бинарники.
+/partymaker
+/partymaker.exe

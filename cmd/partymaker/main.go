@@ -20,6 +20,7 @@ import (
 	"github.com/argad/party-maker/internal/httpapi"
 	"github.com/argad/party-maker/internal/proto"
 	"github.com/argad/party-maker/internal/room"
+	"github.com/argad/party-maker/internal/web"
 )
 
 func main() {
@@ -50,7 +51,8 @@ func run(addr, dataDir, baseURL string, log *slog.Logger) error {
 	api := httpapi.New(reg, baseURL, log)
 
 	mux := api.Routes()
-	mux.HandleFunc("GET /", stub)
+	// Всё, что не API, отдаёт фронт: он же разбирает /s/CODE и /r/CODE.
+	mux.Handle("GET /", web.Handler())
 
 	srv := &http.Server{
 		Addr:    addr,
@@ -87,21 +89,6 @@ func run(addr, dataDir, baseURL string, log *slog.Logger) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(ctx)
-}
-
-// stub стоит на месте фронта: интерфейс собирается отдельно и вшивается
-// через go:embed. Пока его нет, корень отвечает текстом, а не 404.
-func stub(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(
-		"party-maker: бэкенд работает, фронт ещё не собран.\n\n" +
-			"POST /api/rooms                — создать комнату\n" +
-			"POST /api/rooms/{code}/pack    — загрузить .siq телом запроса\n" +
-			"GET  /api/rooms/{code}/qr.png  — QR со ссылкой на вход\n" +
-			"GET  /ws?room={code}           — игровой канал\n" +
-			"GET  /media/{code}/{mediaID}   — медиа (только экран)\n",
-	))
 }
 
 func envOr(key, def string) string {

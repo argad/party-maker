@@ -274,6 +274,20 @@ func TestReconnectReplacesOldConnection(t *testing.T) {
 			return false
 		}
 	})
+
+	// Вытесненному объясняют причину, иначе он переподключится тем же токеном
+	// и выбьет нового — и так по кругу.
+	h.recs[0].mu.Lock()
+	var replaced bool
+	for _, m := range h.recs[0].msgs {
+		if m.T == proto.MsgError && m.Error != nil && m.Error.Code == proto.ErrReplaced {
+			replaced = true
+		}
+	}
+	h.recs[0].mu.Unlock()
+	if !replaced {
+		t.Error("вытесненное соединение не получило ошибку replaced")
+	}
 	waitFor(t, "новое соединение получило welcome", func() bool {
 		return againR.welcome() != nil
 	})
