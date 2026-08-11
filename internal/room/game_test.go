@@ -1,0 +1,549 @@
+package room
+
+import (
+	"fmt"
+	"math/rand"
+	"testing"
+	"time"
+
+	"github.com/argad/party-maker/internal/proto"
+	"github.com/argad/party-maker/internal/siq"
+)
+
+// Автомат тестируется напрямую, без горутины и без сети: время сюда приходит
+// параметром, поэтому ни один тест не спит и не зависит от планировщика.
+
+func testPack() *siq.Pack {
+	q := func(price int, text string) siq.Question {
+		return siq.Question{
+			Price:    price,
+			Scenario: []siq.Atom{{Kind: siq.AtomText, Text: text}},
+			Reveal:   []siq.Atom{{Kind: siq.AtomImage, MediaID: "m1"}},
+			Answers:  []string{"ответ " + text},
+		}
+	}
+	return &siq.Pack{
+		Name: "Тестовый пак",
+		Rounds: []siq.Round{{
+			Name: "Раунд 1",
+			Themes: []siq.Theme{
+				{Name: "Тема A", Questions: []siq.Question{q(100, "a1"), q(200, "a2")}},
+				{Name: "Тема B", Questions: []siq.Question{q(100, "b1"), q(200, "b2")}},
+			},
+		}},
+		Media: map[string]*siq.Media{"m1": {ID: "m1", Kind: siq.AtomImage}},
+	}
+}
+
+type fixture struct {
+	t       *testing.T
+	g       *game
+	screen  *participant
+	host    *participant
+	players []*participant
+	now     time.Time
+}
+
+func newFixture(t *testing.T, players int, hasHost bool) *fixture {
+	t.Helper()
+
+	f := &fixture{
+		t:   t,
+		now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC),
+		g:   newGame("TEST01", "owner-token", rand.New(rand.NewSource(1))),
+	}
+
+	f.screen = f.mustJoin("owner-token", "", proto.RoleScreen)
+
+	s := proto.DefaultSettings()
+	s.HasHost = hasHost
+	f.g.settings = s.Normalize()
+
+	if e := f.g.setPack(testPack()); e != nil {
+		t.Fatalf("setPack: %s", e.Message)
+	}
+	if hasHost {
+		f.host = f.mustJoin("", "Ведущий", proto.RoleHost)
+	}
+	for i := 0; i < players; i++ {
+		f.players = append(f.players, f.mustJoin("", fmt.Sprintf("Игрок %d", i+1), proto.RolePlayer))
+	}
+	return f
+}
+
+func (f *fixture) mustJoin(token, name string, role proto.Role) *participant {
+	f.t.Helper()
+	p, err := f.g.join(token, name, role, f.now)
+	if err != nil {
+		f.t.Fatalf("join(%s, %q): %s", role, name, err.Message)
+	}
+	return p
+}
+
+// start запускает игру и отдаёт ход первому игроку, чтобы тесты не зависели
+// от жребия.
+func (f *fixture) start() {
+	f.t.Helper()
+	f.do(f.screen, proto.Command{T: proto.CmdStart})
+	f.g.turnID = f.players[0].id
+}
+
+func (f *fixture) do(p *participant, c proto.Command) {
+	f.t.Helper()
+	if err := f.g.command(p, c, f.now); err != nil {
+		f.t.Fatalf("команда %s от %s: %s", c.T, p.name, err.Message)
+	}
+}
+
+func (f *fixture) refuse(p *participant, c proto.Command) *proto.Error {
+	f.t.Helper()
+	err := f.g.command(p, c, f.now)
+	if err == nil {
+		f.t.Fatalf("команда %s от %s принята, ожидался отказ", c.T, p.name)
+	}
+	return err
+}
+
+// advance двигает время и будит автомат.
+func (f *fixture) advance(d time.Duration) {
+	f.now = f.now.Add(d)
+	f.g.timeout(f.now)
+}
+
+// expire перематывает время ровно до конца текущей фазы.
+func (f *fixture) expire() {
+	f.t.Helper()
+	if f.g.deadline.IsZero() {
+		f.t.Fatal("у текущей фазы нет дедлайна")
+	}
+	f.advance(f.g.deadline.Sub(f.now))
+}
+
+func (f *fixture) wantPhase(want proto.Phase) {
+	f.t.Helper()
+	if f.g.phase != want {
+		f.t.Fatalf("фаза = %s, ожидалась %s", f.g.phase, want)
+	}
+}
+
+// openQuestion доводит игру до открытой кнопки на вопросе 100 из темы A.
+func (f *fixture) openQuestion() {
+	f.t.Helper()
+	f.start()
+	f.do(f.players[0], proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
+	f.wantPhase(proto.PhaseQuestionShown)
+	f.expire()
+	f.wantPhase(proto.PhaseBuzzOpen)
+}
+
+// --- лимит игроков ---
+
+func TestPlayerLimit(t *testing.T) {
+	f := newFixture(t, proto.MaxPlayers, false)
+
+	_, err := f.g.join("", "Лишний", proto.RolePlayer, f.now)
+	if err == nil {
+		t.Fatal("одиннадцатый игрок вошёл, ожидался отказ")
+	}
+	if err.Code != proto.ErrRoomFull {
+		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrRoomFull)
+	}
+}
+
+// Реконнект не создаёт нового участника, поэтому лимит его не касается:
+// иначе десятый игрок не смог бы вернуться в собственную игру.
+func TestReconnectIgnoresPlayerLimit(t *testing.T) {
+	f := newFixture(t, proto.MaxPlayers, false)
+	last := f.players[len(f.players)-1]
+
+	f.g.disconnect(last, f.now)
+
+	back, err := f.g.join(last.token, last.name, proto.RolePlayer, f.now)
+	if err != nil {
+		t.Fatalf("реконнект десятого игрока: %s", err.Message)
+	}
+	if back != last {
+		t.Fatal("реконнект создал нового участника вместо возврата на место")
+	}
+	if !back.connected {
+		t.Error("вернувшийся игрок помечен отключённым")
+	}
+	if len(f.g.players) != proto.MaxPlayers {
+		t.Errorf("игроков в комнате = %d, ожидалось %d", len(f.g.players), proto.MaxPlayers)
+	}
+}
+
+func TestReconnectKeepsScoreAndName(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.players[0].score = 700
+
+	f.g.disconnect(f.players[0], f.now)
+	back, err := f.g.join(f.players[0].token, "Другое имя", proto.RolePlayer, f.now)
+	if err != nil {
+		t.Fatalf("реконнект: %s", err.Message)
+	}
+	if back.score != 700 {
+		t.Errorf("баланс после реконнекта = %d, ожидалось 700", back.score)
+	}
+	if back.name != "Игрок 1" {
+		t.Errorf("имя после реконнекта = %q, ожидалось %q", back.name, "Игрок 1")
+	}
+}
+
+func TestJoinDuringGameRejected(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.start()
+
+	if _, err := f.g.join("", "Опоздавший", proto.RolePlayer, f.now); err == nil {
+		t.Fatal("новый игрок вошёл в идущую игру, ожидался отказ")
+	}
+}
+
+// --- передача хода ---
+
+func TestTurnPassesToRandomOnDisconnect(t *testing.T) {
+	f := newFixture(t, 3, false)
+	f.start()
+	f.wantPhase(proto.PhasePick)
+
+	gone := f.g.byID[f.g.turnID]
+	f.g.disconnect(gone, f.now)
+
+	if f.g.turnID == gone.id {
+		t.Fatal("ход остался за отключившимся игроком")
+	}
+	next := f.g.byID[f.g.turnID]
+	if next == nil || !next.connected {
+		t.Fatalf("ход ушёл не подключённому игроку: %v", f.g.turnID)
+	}
+}
+
+// Ход возвращается в игру через первого вернувшегося: иначе комната,
+// из которой все вышли, застряла бы без ходящего.
+func TestTurnGoesToFirstReturningPlayer(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.start()
+
+	for _, p := range f.players {
+		f.g.disconnect(p, f.now)
+	}
+	if f.g.turnID != "" {
+		t.Fatalf("ход = %q, ожидалось, что он ничей", f.g.turnID)
+	}
+
+	back := f.players[1]
+	if _, err := f.g.join(back.token, back.name, proto.RolePlayer, f.now); err != nil {
+		t.Fatalf("реконнект: %s", err.Message)
+	}
+	if f.g.turnID != back.id {
+		t.Errorf("ход = %q, ожидался %q", f.g.turnID, back.id)
+	}
+}
+
+func TestReturnedPlayerDoesNotGetTurnBack(t *testing.T) {
+	f := newFixture(t, 3, false)
+	f.start()
+
+	gone := f.g.byID[f.g.turnID]
+	f.g.disconnect(gone, f.now)
+	newTurn := f.g.turnID
+
+	if _, err := f.g.join(gone.token, gone.name, proto.RolePlayer, f.now); err != nil {
+		t.Fatalf("реконнект: %s", err.Message)
+	}
+	if f.g.turnID != newTurn {
+		t.Errorf("ход после возврата = %q, ожидалось, что он останется у %q", f.g.turnID, newTurn)
+	}
+}
+
+// --- выбор вопроса ---
+
+func TestPickOnlyByTurnPlayer(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.start()
+
+	err := f.refuse(f.players[1], proto.Command{T: proto.CmdPick})
+	if err.Code != proto.ErrNotYourTurn {
+		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrNotYourTurn)
+	}
+}
+
+func TestPickTakenCellRejected(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.openQuestion()
+
+	// Довести вопрос до конца и вернуться к сетке.
+	f.expire()
+	f.wantPhase(proto.PhaseReveal)
+	f.expire()
+	f.wantPhase(proto.PhasePick)
+
+	f.g.turnID = f.players[0].id
+	err := f.refuse(f.players[0], proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
+	if err.Code != proto.ErrTaken {
+		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrTaken)
+	}
+}
+
+// --- кнопка и ответ ---
+
+func TestSecondBuzzRejected(t *testing.T) {
+	f := newFixture(t, 3, false)
+	f.openQuestion()
+
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.wantPhase(proto.PhaseAnswering)
+
+	err := f.refuse(f.players[1], proto.Command{T: proto.CmdBuzz})
+	if err.Code != proto.ErrWrongPhase {
+		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrWrongPhase)
+	}
+	if f.g.cur.answererID != f.players[0].id {
+		t.Errorf("отвечает %q, ожидался %q", f.g.cur.answererID, f.players[0].id)
+	}
+}
+
+func TestNobodyBuzzedGoesToReveal(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.openQuestion()
+
+	f.expire()
+	f.wantPhase(proto.PhaseReveal)
+	for _, p := range f.players {
+		if p.score != 0 {
+			t.Errorf("баланс %s = %d, за несыгранный вопрос штрафа быть не должно", p.name, p.score)
+		}
+	}
+}
+
+// Неверный ответ штрафует и оставляет вопрос открытым для остальных.
+func TestWrongAnswerReopensBuzz(t *testing.T) {
+	f := newFixture(t, 3, true)
+	f.openQuestion()
+
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.wantPhase(proto.PhaseJudging)
+	f.do(f.host, proto.Command{T: proto.CmdJudge, Accept: false})
+
+	f.wantPhase(proto.PhaseBuzzOpen)
+	if f.players[0].score != -100 {
+		t.Errorf("баланс = %d, ожидался -100", f.players[0].score)
+	}
+	if !f.g.cur.wrong[f.players[0].id] {
+		t.Error("ответивший неверно не помечен")
+	}
+
+	err := f.refuse(f.players[0], proto.Command{T: proto.CmdBuzz})
+	if err.Code != proto.ErrForbidden {
+		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrForbidden)
+	}
+}
+
+func TestBalanceGoesNegative(t *testing.T) {
+	f := newFixture(t, 1, true)
+	f.openQuestion()
+
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.do(f.host, proto.Command{T: proto.CmdJudge, Accept: false})
+
+	if f.players[0].score >= 0 {
+		t.Errorf("баланс = %d, ожидалось отрицательное значение", f.players[0].score)
+	}
+}
+
+func TestCorrectAnswerGivesTurn(t *testing.T) {
+	f := newFixture(t, 2, true)
+	f.openQuestion()
+
+	f.do(f.players[1], proto.Command{T: proto.CmdBuzz})
+	f.do(f.host, proto.Command{T: proto.CmdJudge, Accept: true})
+
+	f.wantPhase(proto.PhaseReveal)
+	if f.players[1].score != 100 {
+		t.Errorf("баланс = %d, ожидался 100", f.players[1].score)
+	}
+	if f.g.turnID != f.players[1].id {
+		t.Errorf("ход = %q, ожидался %q", f.g.turnID, f.players[1].id)
+	}
+}
+
+// Не ответил вовремя — то же самое, что ответил неверно.
+func TestAnswerTimeoutCountsAsWrong(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.openQuestion()
+
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.wantPhase(proto.PhaseAnswering)
+	f.expire()
+
+	if f.players[0].score != -100 {
+		t.Errorf("баланс = %d, ожидался -100", f.players[0].score)
+	}
+}
+
+// --- голосование ---
+
+func TestVoteAnswererCannotVote(t *testing.T) {
+	f := newFixture(t, 3, false)
+	f.openQuestion()
+
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мой ответ"})
+	f.wantPhase(proto.PhaseVoting)
+
+	err := f.refuse(f.players[0], proto.Command{T: proto.CmdVote, Accept: true})
+	if err.Code != proto.ErrForbidden {
+		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrForbidden)
+	}
+}
+
+// При равенстве голосов побеждает позитивный вариант.
+func TestVoteTieAccepts(t *testing.T) {
+	f := newFixture(t, 3, false)
+	f.openQuestion()
+
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мой ответ"})
+
+	f.do(f.players[1], proto.Command{T: proto.CmdVote, Accept: true})
+	f.do(f.players[2], proto.Command{T: proto.CmdVote, Accept: false})
+
+	if f.players[0].score != 100 {
+		t.Errorf("баланс = %d, при равенстве голосов ответ должен засчитываться", f.players[0].score)
+	}
+}
+
+// Не успевший проголосовать не учитывается вовсе.
+func TestVoteTimeoutIgnoresSilent(t *testing.T) {
+	f := newFixture(t, 3, false)
+	f.openQuestion()
+
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мой ответ"})
+	f.do(f.players[1], proto.Command{T: proto.CmdVote, Accept: false})
+
+	f.expire()
+
+	if f.players[0].score != -100 {
+		t.Errorf("баланс = %d, ожидался -100: один голос против, второй не подан",
+			f.players[0].score)
+	}
+}
+
+func TestVoteAllVotedResolvesEarly(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.openQuestion()
+
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мой ответ"})
+	f.do(f.players[1], proto.Command{T: proto.CmdVote, Accept: true})
+
+	f.wantPhase(proto.PhaseReveal)
+}
+
+// --- пауза и закрытие ---
+
+func TestScreenDisconnectPausesAndFreezesTimer(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.openQuestion()
+	left := f.g.deadline.Sub(f.now)
+
+	f.g.disconnect(f.screen, f.now)
+	if !f.g.paused {
+		t.Fatal("комната не встала на паузу")
+	}
+
+	// Время идёт, но фаза стоит.
+	f.advance(left + time.Second)
+	f.wantPhase(proto.PhaseBuzzOpen)
+
+	if _, err := f.g.join(f.screen.token, "", proto.RoleScreen, f.now); err != nil {
+		t.Fatalf("реконнект экрана: %s", err.Message)
+	}
+	if f.g.paused {
+		t.Fatal("комната осталась на паузе после возврата экрана")
+	}
+	if got := f.g.deadline.Sub(f.now); got != left {
+		t.Errorf("остаток фазы = %v, ожидался %v", got, left)
+	}
+}
+
+func TestPausedRoomRejectsCommands(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.openQuestion()
+	f.g.disconnect(f.screen, f.now)
+
+	err := f.refuse(f.players[0], proto.Command{T: proto.CmdBuzz})
+	if err.Code != proto.ErrWrongPhase {
+		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrWrongPhase)
+	}
+}
+
+func TestRoomClosesAfterScreenGrace(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.start()
+	f.g.disconnect(f.screen, f.now)
+
+	f.advance(screenGrace - time.Second)
+	if f.g.closed {
+		t.Fatal("комната закрылась раньше минуты")
+	}
+
+	f.advance(2 * time.Second)
+	if !f.g.closed {
+		t.Fatal("комната не закрылась через минуту без экрана")
+	}
+}
+
+func TestPlayerDisconnectDoesNotPause(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.openQuestion()
+
+	f.g.disconnect(f.players[1], f.now)
+	if f.g.paused {
+		t.Error("отвал игрока поставил комнату на паузу")
+	}
+}
+
+// --- конец игры ---
+
+func TestGameOverPicksWinners(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.start()
+
+	f.players[0].score = 300
+	f.players[1].score = 300
+	for i := range f.g.taken {
+		for j := range f.g.taken[i] {
+			f.g.taken[i][j] = true
+		}
+	}
+	f.g.advance(f.now)
+
+	f.wantPhase(proto.PhaseGameOver)
+	if got := len(f.g.winners()); got != 2 {
+		t.Errorf("победителей = %d, при равных балансах ожидалось 2", got)
+	}
+}
+
+// --- права ведущего ---
+
+func TestSetBalanceHostOnly(t *testing.T) {
+	f := newFixture(t, 2, true)
+	f.start()
+
+	f.refuse(f.players[0], proto.Command{T: proto.CmdSetBalance, PlayerID: f.players[1].id, Value: 999})
+
+	f.do(f.host, proto.Command{T: proto.CmdSetBalance, PlayerID: f.players[1].id, Value: 999})
+	if f.players[1].score != 999 {
+		t.Errorf("баланс = %d, ожидался 999", f.players[1].score)
+	}
+}
+
+func TestJudgeRejectedWithoutHost(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.openQuestion()
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+
+	f.refuse(f.players[1], proto.Command{T: proto.CmdJudge, Accept: true})
+}
