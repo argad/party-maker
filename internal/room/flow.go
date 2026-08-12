@@ -185,7 +185,7 @@ func (g *game) cmdAnswer(p *participant, c proto.Command, now time.Time) *proto.
 // окно, чтобы оспорить вердикт: формулировки в паках бывают такими, что
 // буквальное совпадение недостижимо.
 func (g *game) checkAnswer(now time.Time) {
-	if matchesAnswer(g.cur.q.Answers, g.cur.answerText) {
+	if g.cur.q.Matches(g.cur.answerText) {
 		g.cur.verdict = proto.VerdictCorrect
 		g.resolveAnswer(true, now)
 		return
@@ -200,24 +200,6 @@ func (g *game) checkAnswer(now time.Time) {
 	// человеку скажут явно.
 	g.phase = proto.PhaseDispute
 	g.deadline = now.Add(time.Duration(g.settings.AppealMS) * time.Millisecond)
-}
-
-// matchesAnswer — точное совпадение без учёта регистра, по любому из
-// правильных ответов пака.
-//
-// Пробелы по краям не в счёт: их приносит и парсер пака, и экранная
-// клавиатура телефона, к самому ответу они отношения не имеют.
-func matchesAnswer(answers []string, text string) bool {
-	got := strings.TrimSpace(text)
-	if got == "" {
-		return false
-	}
-	for _, want := range answers {
-		if strings.EqualFold(strings.TrimSpace(want), got) {
-			return true
-		}
-	}
-	return false
 }
 
 func (g *game) cmdDispute(p *participant, now time.Time) *proto.Error {

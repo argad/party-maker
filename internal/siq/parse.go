@@ -55,8 +55,8 @@ func parse(zr *zip.Reader, mediaDir string) (*Pack, error) {
 	}
 
 	p := &parser{
-		zip:      newZipIndex(zr),
-		mediaDir: mediaDir,
+		zip:       newZipIndex(zr),
+		mediaDir:  mediaDir,
 		byZipName: make(map[string]string),
 		pack: &Pack{
 			Name:     strings.TrimSpace(doc.Name),
@@ -149,28 +149,26 @@ func (p *parser) theme(xt xTheme) (Theme, bool) {
 	return out, true
 }
 
+// question разбирает вопрос в любой из двух версий формата.
+//
+// Версию определяем по наличию <params>, а не по атрибуту version пакета:
+// структура надёжнее объявления.
 func (p *parser) question(theme string, xq xQuestion) (Question, bool) {
 	q := Question{
 		Price:   xq.Price,
-		Special: specialOf(xq.Type),
-	}
-
-	// marker делит сценарий: до него — вопрос, после — раскрытие ответа.
-	target := &q.Scenario
-	for _, xa := range xq.Atoms {
-		if strings.EqualFold(xa.Type, "marker") {
-			target = &q.Reveal
-			continue
-		}
-		if a, ok := p.atom(theme, xq.Price, xa); ok {
-			*target = append(*target, a)
-		}
+		Special: specialOf(xq),
 	}
 
 	for _, ans := range xq.Answers {
 		if s := strings.TrimSpace(ans); s != "" {
 			q.Answers = append(q.Answers, s)
 		}
+	}
+
+	if len(xq.Params) > 0 {
+		p.contentV5(theme, xq, &q)
+	} else {
+		p.scenarioV4(theme, xq, &q)
 	}
 
 	if len(q.Scenario) == 0 {
@@ -183,9 +181,94 @@ func (p *parser) question(theme string, xq xQuestion) (Question, bool) {
 	return q, true
 }
 
-func (p *parser) atom(theme string, price int, xa xAtom) (Atom, bool) {
-	kind := atomKind(xa.Type)
-	text := strings.TrimSpace(xa.Text)
+// scenarioV4 читает <scenario> с атомами. marker делит его: до него —
+// вопрос, после — раскрытие ответа.
+func (p *parser) scenarioV4(theme string, xq xQuestion, q *Question) {
+	target := &q.Scenario
+	for _, xa := range xq.Atoms {
+		if strings.EqualFold(xa.Type, "marker") {
+			target = &q.Reveal
+			continue
+		}
+		if a, ok := p.atom(theme, xq.Price, xa.Type, xa.Text, true); ok {
+			*target = append(*target, a)
+		}
+	}
+}
+
+// contentV5 читает <params>. Здесь вопрос и ответ разделены явно, marker
+// не нужен.
+func (p *parser) contentV5(theme string, xq xQuestion, q *Question) {
+	for _, param := range xq.Params {
+		switch param.Name {
+		case "question":
+			q.Scenario = append(q.Scenario, p.items(theme, xq.Price, param.Items)...)
+		case "answer":
+			q.Reveal = append(q.Reveal, p.items(theme, xq.Price, param.Items)...)
+		case "answerOptions":
+			p.options(param, q)
+		}
+	}
+}
+
+// options разбирает варианты ответа версии 5.
+//
+// В таких вопросах <right><answer> содержит букву варианта, а не текст,
+// поэтому варианты обязаны попасть на экран — иначе отвечать не на что.
+// Заодно текст правильного варианта принимается как ответ наравне с буквой:
+// человек скорее напишет «2007», чем «C».
+func (p *parser) options(param xParam, q *Question) {
+	var lines []string
+	texts := make(map[string]string, len(param.Group))
+
+	for _, opt := range param.Group {
+		text := strings.TrimSpace(joinItems(opt.Items))
+		if text == "" {
+			continue
+		}
+		texts[strings.ToUpper(opt.Name)] = text
+		lines = append(lines, opt.Name+": "+text)
+	}
+	if len(lines) == 0 {
+		return
+	}
+
+	q.Scenario = append(q.Scenario, Atom{Kind: AtomText, Text: strings.Join(lines, "\n")})
+	for _, ans := range q.Answers {
+		if text, ok := texts[strings.ToUpper(strings.TrimSpace(ans))]; ok {
+			q.Answers = append(q.Answers, text)
+		}
+	}
+}
+
+func (p *parser) items(theme string, price int, items []xItem) []Atom {
+	var out []Atom
+	for _, it := range items {
+		// Нессылочный медиаэлемент — это внешний адрес, а мы играем только
+		// из архива.
+		isRef := strings.EqualFold(strings.TrimSpace(it.IsRef), "true")
+		if a, ok := p.atom(theme, price, it.Type, it.Text, isRef); ok {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func joinItems(items []xItem) string {
+	parts := make([]string, 0, len(items))
+	for _, it := range items {
+		if s := strings.TrimSpace(it.Text); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// atom собирает атом из общей для обеих версий тройки: тип, текст и признак
+// «это ссылка на файл архива».
+func (p *parser) atom(theme string, price int, rawKind, rawText string, isRef bool) (Atom, bool) {
+	kind := atomKind(rawKind)
+	text := strings.TrimSpace(rawText)
 
 	if kind == AtomText {
 		if text == "" {
@@ -194,7 +277,12 @@ func (p *parser) atom(theme string, price int, xa xAtom) (Atom, bool) {
 		return Atom{Kind: AtomText, Text: text}, true
 	}
 
-	// Ссылка на медиа — текст атома с ведущей @.
+	if !isRef {
+		p.warnf("вопрос %s / %d: медиа %q лежит не в паке, пропускаем", theme, price, text)
+		return Atom{}, false
+	}
+
+	// В версии 4 ссылка помечена ведущей @, в версии 5 — атрибутом isRef.
 	ref := strings.TrimPrefix(text, "@")
 	if ref == "" {
 		p.warnf("вопрос %s / %d: пустая ссылка на медиа", theme, price)
@@ -339,14 +427,18 @@ func mediaDirOf(k AtomKind) string {
 	}
 }
 
-func specialOf(t *xType) Special {
-	if t == nil {
-		return SpecialNone
+// specialOf понимает оба написания: в версии 4 тип лежит в дочернем узле
+// (auction, bagcat), в версии 5 — в атрибуте вопроса (stake, secret).
+func specialOf(xq xQuestion) Special {
+	name := xq.TypeAttr
+	if xq.Type != nil && name == "" {
+		name = xq.Type.Name
 	}
-	switch strings.ToLower(t.Name) {
-	case "auction":
+
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "auction", "stake":
 		return SpecialAuction
-	case "bagcat":
+	case "bagcat", "secret":
 		return SpecialBagcat
 	default:
 		return SpecialNone
