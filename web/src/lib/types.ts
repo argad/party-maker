@@ -10,6 +10,7 @@ export type Phase =
   | "buzzOpen"
   | "answering"
   | "judging"
+  | "dispute"
   | "voting"
   | "reveal"
   | "roundOver"
@@ -72,10 +73,16 @@ export interface AtomView {
   src?: string;
 }
 
+/** Итог автоматической сверки введённого ответа с паком. */
+export type Verdict = "" | "correct" | "wrong";
+
 export interface VoteView {
+  /** Сколько согласилось с апелляцией. */
   for: number;
   against: number;
   pending?: string[];
+  /** Сколько голосов «за» нужно, чтобы апелляция прошла. */
+  needed: number;
 }
 
 export interface CurrentView {
@@ -87,6 +94,9 @@ export interface CurrentView {
   answers?: string[];
   answererId?: string;
   answerText?: string;
+  verdict?: Verdict;
+  /** Отвечающий оспорил вердикт, идёт голосование. */
+  disputed?: boolean;
   wrong?: string[];
   vote?: VoteView;
 }

@@ -102,6 +102,33 @@ func TestMediaOnlyForScreen(t *testing.T) {
 	}
 }
 
+// Пока идёт окно апелляции, ответ ещё не раскрыт: вопрос может вернуться
+// остальным, и знать правильный ответ им рано.
+func TestAnswerHiddenDuringDisputeWindow(t *testing.T) {
+	f := newFixture(t, 3, false)
+	f.openQuestion()
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
+	f.wantPhase(proto.PhaseDispute)
+
+	body := jsonOf(t, projected(t, f, proto.RolePlayer))
+	if strings.Contains(body, "ответ a1") {
+		t.Fatalf("правильный ответ уехал игроку в окне апелляции:\n%s", body)
+	}
+}
+
+// А на голосовании — раскрыт: не зная правильного ответа, судить спорный
+// невозможно. Ровно поэтому после апелляции вопрос закрывается.
+func TestAnswerShownDuringDisputeVote(t *testing.T) {
+	f := newFixture(t, 3, false)
+	f.disputed()
+
+	st := projected(t, f, proto.RolePlayer)
+	if len(st.Current.Answers) == 0 {
+		t.Fatal("игрок не получил правильный ответ для голосования по апелляции")
+	}
+}
+
 // Содержимое ещё не открытых вопросов не покидает сервер ни для кого:
 // в сетке только цена и признак «сыграно».
 func TestGridCarriesNoQuestionContent(t *testing.T) {

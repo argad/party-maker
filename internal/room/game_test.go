@@ -126,6 +126,18 @@ func (f *fixture) wantPhase(want proto.Phase) {
 	}
 }
 
+// disputed доводит игру до голосования по апелляции: первый игрок берёт
+// кнопку, отвечает мимо и оспаривает вердикт.
+func (f *fixture) disputed() {
+	f.t.Helper()
+	f.openQuestion()
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
+	f.wantPhase(proto.PhaseDispute)
+	f.do(f.players[0], proto.Command{T: proto.CmdDispute})
+	f.wantPhase(proto.PhaseVoting)
+}
+
 // openQuestion доводит игру до открытой кнопки на вопросе 100 из темы A.
 func (f *fixture) openQuestion() {
 	f.t.Helper()
@@ -381,15 +393,89 @@ func TestAnswerTimeoutCountsAsWrong(t *testing.T) {
 	}
 }
 
-// --- голосование ---
+// --- сверка ответа ---
 
-func TestVoteAnswererCannotVote(t *testing.T) {
+// answerTo — правильный ответ на вопрос, открытый через openQuestion.
+const answerTo = "ответ a1"
+
+func TestExactAnswerAccepted(t *testing.T) {
+	f := newFixture(t, 2, false)
+	f.openQuestion()
+
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: answerTo})
+
+	f.wantPhase(proto.PhaseReveal)
+	if f.players[0].score != 100 {
+		t.Errorf("баланс = %d, ожидался 100", f.players[0].score)
+	}
+	if f.g.cur.verdict != proto.VerdictCorrect {
+		t.Errorf("вердикт = %q, ожидался %q", f.g.cur.verdict, proto.VerdictCorrect)
+	}
+}
+
+// Регистр — единственное, что разрешено не совпадать.
+func TestAnswerIgnoresCaseAndSpaces(t *testing.T) {
+	for _, text := range []string{"ОТВЕТ A1", "  ответ a1  ", "Ответ A1"} {
+		f := newFixture(t, 2, false)
+		f.openQuestion()
+		f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+		f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: text})
+
+		if f.players[0].score != 100 {
+			t.Errorf("ответ %q: баланс = %d, ожидался 100", text, f.players[0].score)
+		}
+	}
+}
+
+// Любое расхождение — неверно, даже близкое по смыслу.
+func TestWrongAnswerPenalizedAndOffersDispute(t *testing.T) {
 	f := newFixture(t, 3, false)
 	f.openQuestion()
 
 	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
-	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мой ответ"})
-	f.wantPhase(proto.PhaseVoting)
+	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "ответ a"})
+
+	f.wantPhase(proto.PhaseDispute)
+	if f.players[0].score != -100 {
+		t.Errorf("баланс = %d, ожидался -100", f.players[0].score)
+	}
+	if f.g.cur.verdict != proto.VerdictWrong {
+		t.Errorf("вердикт = %q, ожидался %q", f.g.cur.verdict, proto.VerdictWrong)
+	}
+}
+
+// --- апелляция ---
+
+func TestDisputeOnlyByAnswerer(t *testing.T) {
+	f := newFixture(t, 3, false)
+	f.openQuestion()
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
+
+	err := f.refuse(f.players[1], proto.Command{T: proto.CmdDispute})
+	if err.Code != proto.ErrForbidden {
+		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrForbidden)
+	}
+}
+
+// Не стал спорить — вердикт остаётся, вопрос достаётся остальным.
+func TestDisputeWindowExpires(t *testing.T) {
+	f := newFixture(t, 3, false)
+	f.openQuestion()
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
+
+	f.expire()
+	f.wantPhase(proto.PhaseBuzzOpen)
+	if f.players[0].score != -100 {
+		t.Errorf("баланс = %d, ожидался -100", f.players[0].score)
+	}
+}
+
+func TestDisputeAnswererDoesNotVote(t *testing.T) {
+	f := newFixture(t, 3, false)
+	f.disputed()
 
 	err := f.refuse(f.players[0], proto.Command{T: proto.CmdVote, Accept: true})
 	if err.Code != proto.ErrForbidden {
@@ -397,48 +483,77 @@ func TestVoteAnswererCannotVote(t *testing.T) {
 	}
 }
 
-// При равенстве голосов побеждает позитивный вариант.
-func TestVoteTieAccepts(t *testing.T) {
+// Половины согласных достаточно: из двух судей хватает одного.
+func TestDisputeAcceptedRecountsAnswer(t *testing.T) {
 	f := newFixture(t, 3, false)
-	f.openQuestion()
-
-	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
-	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мой ответ"})
+	f.disputed()
 
 	f.do(f.players[1], proto.Command{T: proto.CmdVote, Accept: true})
 	f.do(f.players[2], proto.Command{T: proto.CmdVote, Accept: false})
 
 	if f.players[0].score != 100 {
-		t.Errorf("баланс = %d, при равенстве голосов ответ должен засчитываться", f.players[0].score)
+		t.Errorf("баланс = %d, ожидался 100: апелляция принята, ответ засчитан", f.players[0].score)
 	}
+	if f.g.turnID != f.players[0].id {
+		t.Errorf("ход = %q, ожидался %q", f.g.turnID, f.players[0].id)
+	}
+	f.wantPhase(proto.PhaseReveal)
 }
 
-// Не успевший проголосовать не учитывается вовсе.
-func TestVoteTimeoutIgnoresSilent(t *testing.T) {
-	f := newFixture(t, 3, false)
-	f.openQuestion()
+// Согласных меньше половины — ответ остаётся ошибочным.
+func TestDisputeRejectedKeepsWrong(t *testing.T) {
+	f := newFixture(t, 4, false)
+	f.disputed()
 
-	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
-	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мой ответ"})
-	f.do(f.players[1], proto.Command{T: proto.CmdVote, Accept: false})
+	f.do(f.players[1], proto.Command{T: proto.CmdVote, Accept: true})
+	f.do(f.players[2], proto.Command{T: proto.CmdVote, Accept: false})
+	f.do(f.players[3], proto.Command{T: proto.CmdVote, Accept: false})
 
+	if f.players[0].score != -100 {
+		t.Errorf("баланс = %d, ожидался -100: один согласный из трёх", f.players[0].score)
+	}
+	f.wantPhase(proto.PhaseReveal)
+}
+
+// Молчание — не поддержка: не проголосовавшие считаются несогласными.
+func TestDisputeSilenceCountsAgainst(t *testing.T) {
+	f := newFixture(t, 4, false)
+	f.disputed()
+
+	f.do(f.players[1], proto.Command{T: proto.CmdVote, Accept: true})
 	f.expire()
 
 	if f.players[0].score != -100 {
-		t.Errorf("баланс = %d, ожидался -100: один голос против, второй не подан",
-			f.players[0].score)
+		t.Errorf("баланс = %d, ожидался -100: согласился один из трёх", f.players[0].score)
 	}
 }
 
-func TestVoteAllVotedResolvesEarly(t *testing.T) {
-	f := newFixture(t, 2, false)
+// После апелляции вопрос закрыт: ради голосования правильный ответ показали
+// всем, дожимать его больше нельзя.
+func TestQuestionClosesAfterDispute(t *testing.T) {
+	f := newFixture(t, 3, false)
+	f.disputed()
+
+	f.do(f.players[1], proto.Command{T: proto.CmdVote, Accept: false})
+	f.do(f.players[2], proto.Command{T: proto.CmdVote, Accept: false})
+
+	f.wantPhase(proto.PhaseReveal)
+}
+
+// Спорить не с кем — вердикт окончательный, окна апелляции нет.
+func TestNoDisputeWithoutOtherPlayers(t *testing.T) {
+	f := newFixture(t, 1, false)
 	f.openQuestion()
 
 	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
-	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мой ответ"})
-	f.do(f.players[1], proto.Command{T: proto.CmdVote, Accept: true})
+	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
 
-	f.wantPhase(proto.PhaseReveal)
+	if f.g.phase == proto.PhaseDispute {
+		t.Fatal("предложена апелляция, хотя судить её некому")
+	}
+	if f.players[0].score != -100 {
+		t.Errorf("баланс = %d, ожидался -100", f.players[0].score)
+	}
 }
 
 // --- пауза и закрытие ---

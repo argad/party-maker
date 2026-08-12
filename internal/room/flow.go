@@ -33,6 +33,8 @@ func (g *game) command(p *participant, c proto.Command, now time.Time) *proto.Er
 		return g.cmdBuzz(p, now)
 	case proto.CmdAnswer:
 		return g.cmdAnswer(p, c, now)
+	case proto.CmdDispute:
+		return g.cmdDispute(p, now)
 	case proto.CmdVote:
 		return g.cmdVote(p, c, now)
 	case proto.CmdJudge:
@@ -173,13 +175,62 @@ func (g *game) cmdAnswer(p *participant, c proto.Command, now time.Time) *proto.
 	}
 
 	g.cur.answerText = text
-	g.cur.votes = make(map[string]bool)
+	g.checkAnswer(now)
+	return nil
+}
 
-	// Голосовать некому — правило равенства даёт положительный исход.
-	if len(g.eligibleVoters()) == 0 {
+// checkAnswer сверяет введённый ответ с паком.
+//
+// Совпал — засчитан сразу. Не совпал — сразу штраф, но у отвечающего есть
+// окно, чтобы оспорить вердикт: формулировки в паках бывают такими, что
+// буквальное совпадение недостижимо.
+func (g *game) checkAnswer(now time.Time) {
+	if matchesAnswer(g.cur.q.Answers, g.cur.answerText) {
+		g.cur.verdict = proto.VerdictCorrect
 		g.resolveAnswer(true, now)
-		return nil
+		return
 	}
+
+	g.cur.verdict = proto.VerdictWrong
+	g.penalize(g.byID[g.cur.answererID])
+
+	// Спорить не с кем — вердикт окончательный.
+	if len(g.eligibleVoters()) == 0 {
+		g.afterWrong(now)
+		return
+	}
+	g.phase = proto.PhaseDispute
+	g.deadline = now.Add(time.Duration(g.settings.VoteMS) * time.Millisecond)
+}
+
+// matchesAnswer — точное совпадение без учёта регистра, по любому из
+// правильных ответов пака.
+//
+// Пробелы по краям не в счёт: их приносит и парсер пака, и экранная
+// клавиатура телефона, к самому ответу они отношения не имеют.
+func matchesAnswer(answers []string, text string) bool {
+	got := strings.TrimSpace(text)
+	if got == "" {
+		return false
+	}
+	for _, want := range answers {
+		if strings.EqualFold(strings.TrimSpace(want), got) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *game) cmdDispute(p *participant, now time.Time) *proto.Error {
+	if g.phase != proto.PhaseDispute {
+		return errf(proto.ErrWrongPhase, "сейчас нечего оспаривать")
+	}
+	if p.id != g.cur.answererID {
+		return errf(proto.ErrForbidden, "оспорить может только отвечавший")
+	}
+
+	g.cur.disputed = true
+	g.cur.votes = make(map[string]bool)
 	g.phase = proto.PhaseVoting
 	g.deadline = now.Add(time.Duration(g.settings.VoteMS) * time.Millisecond)
 	return nil
@@ -193,7 +244,7 @@ func (g *game) cmdVote(p *participant, c proto.Command, now time.Time) *proto.Er
 		return errf(proto.ErrForbidden, "голосуют игроки")
 	}
 	if p.id == g.cur.answererID {
-		return errf(proto.ErrForbidden, "отвечающий не голосует")
+		return errf(proto.ErrForbidden, "свою апелляцию не судят")
 	}
 	if _, voted := g.cur.votes[p.id]; voted {
 		return errf(proto.ErrTaken, "вы уже проголосовали")
@@ -202,7 +253,7 @@ func (g *game) cmdVote(p *participant, c proto.Command, now time.Time) *proto.Er
 	g.cur.votes[p.id] = c.Accept
 	// Все успели — незачем ждать таймаут.
 	if len(g.cur.votes) >= len(g.eligibleVoters()) {
-		g.tallyVotes(now)
+		g.tallyDispute(now)
 	}
 	return nil
 }
@@ -270,7 +321,8 @@ func (g *game) openBuzz(now time.Time) {
 	g.deadline = now.Add(time.Duration(g.settings.BuzzMS) * time.Millisecond)
 }
 
-// resolveAnswer закрывает попытку ответа.
+// resolveAnswer закрывает попытку ответа окончательно, без права спора:
+// так судит ведущий и так же трактуется молчание в отведённое время.
 //
 // Верно — стоимость вопроса в плюс и ход к ответившему. Неверно — стоимость
 // в минус, баланс может уйти в отрицательные значения, а вопрос остаётся
@@ -282,51 +334,79 @@ func (g *game) resolveAnswer(accept bool, now time.Time) {
 		return
 	}
 
-	price := g.cur.q.Price
 	if accept {
-		answerer.score += price
-		g.emit(proto.Event{
-			Kind:     proto.EventScoreChanged,
-			PlayerID: answerer.id,
-			Delta:    price,
-			Score:    answerer.score,
-		})
+		g.award(answerer, g.cur.q.Price)
 		g.turnID = answerer.id
 		g.startReveal(now)
 		return
 	}
 
-	answerer.score -= price
+	g.penalize(answerer)
+	g.afterWrong(now)
+}
+
+// penalize снимает стоимость вопроса и закрывает автору повторную попытку.
+func (g *game) penalize(p *participant) {
+	if p == nil {
+		return
+	}
+	g.award(p, -g.cur.q.Price)
+	g.cur.wrong[p.id] = true
+}
+
+func (g *game) award(p *participant, delta int) {
+	p.score += delta
 	g.emit(proto.Event{
 		Kind:     proto.EventScoreChanged,
-		PlayerID: answerer.id,
-		Delta:    -price,
-		Score:    answerer.score,
+		PlayerID: p.id,
+		Delta:    delta,
+		Score:    p.score,
 	})
-	g.cur.wrong[answerer.id] = true
+}
+
+// afterWrong возвращает вопрос остальным: они могут дожать его до таймаута.
+func (g *game) afterWrong(now time.Time) {
 	g.cur.votes = nil
 	g.openBuzz(now)
 }
 
-func (g *game) tallyVotes(now time.Time) {
+// tallyDispute подводит итог апелляции.
+//
+// Согласных должно быть не меньше половины от всех, кто мог голосовать.
+// Не проголосовавшие считаются несогласными: молчание — не поддержка.
+func (g *game) tallyDispute(now time.Time) {
+	voters := len(g.eligibleVoters())
 	var yes, no int
-	for _, accept := range g.cur.votes {
-		if accept {
+	for _, agree := range g.cur.votes {
+		if agree {
 			yes++
 		} else {
 			no++
 		}
 	}
-	// При равенстве выбирается позитивный вариант. Не успевшие проголосовать
-	// в подсчёт не попадают вовсе.
-	accept := yes >= no
+
+	accept := 2*yes >= voters && voters > 0
 	g.emit(proto.Event{
 		Kind:    proto.EventVoteResult,
 		Accept:  accept,
 		For:     yes,
 		Against: no,
 	})
-	g.resolveAnswer(accept, now)
+
+	if accept {
+		if answerer := g.byID[g.cur.answererID]; answerer != nil {
+			// Возвращаем штраф и начисляем стоимость: итог такой же,
+			// как если бы ответ сразу совпал.
+			g.award(answerer, 2*g.cur.q.Price)
+			delete(g.cur.wrong, answerer.id)
+			g.cur.verdict = proto.VerdictCorrect
+			g.turnID = answerer.id
+		}
+	}
+
+	// В любом случае вопрос закрыт: ради голосования правильный ответ
+	// показали всем, дожимать его больше нельзя.
+	g.startReveal(now)
 }
 
 func (g *game) startReveal(now time.Time) {

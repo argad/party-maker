@@ -309,16 +309,18 @@ func TestPlayOneQuestion(t *testing.T) {
 		return s.Phase == proto.PhaseAnswering && s.Current.AnswererID == picker.self.PlayerID
 	})
 
-	picker.send(proto.Command{T: proto.CmdAnswer, Text: "мой ответ"})
-	screen.waitState("идёт голосование", func(s *proto.State) bool {
-		return s.Phase == proto.PhaseVoting && s.Current.AnswerText == "мой ответ"
-	})
-
-	other.send(proto.Command{T: proto.CmdVote, Accept: true})
+	// Правильный ответ на этот вопрос в docs/test.siq — «ArtMoney».
+	// Шлём его в нижнем регистре: регистр — единственное, чему разрешено
+	// не совпадать.
+	picker.send(proto.Command{T: proto.CmdAnswer, Text: "artmoney"})
 
 	st = screen.waitState("ответ раскрыт", func(s *proto.State) bool {
 		return s.Phase == proto.PhaseReveal
 	})
+	if st.Current.Verdict != proto.VerdictCorrect {
+		t.Errorf("вердикт = %q, ожидался %q", st.Current.Verdict, proto.VerdictCorrect)
+	}
+	_ = other
 	for _, p := range st.Players {
 		want := 0
 		if p.ID == picker.self.PlayerID {

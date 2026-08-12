@@ -22,8 +22,10 @@
         return `Отвечает ${answerer?.name ?? ""}`;
       case "judging":
         return `Ведущий принимает ответ ${answerer?.name ?? ""}`;
+      case "dispute":
+        return `Ответ не совпал — ${answerer?.name ?? ""} может оспорить`;
       case "voting":
-        return "Голосуем";
+        return "Апелляция: согласны?";
       case "reveal":
         return "Правильный ответ";
       default:
@@ -68,13 +70,27 @@
       {status}
     </p>
 
+    <!-- Введённый ответ и вердикт сверки видны всем: это и есть предмет спора. -->
+    {#if cur.answerText && st.phase !== "reveal"}
+      <p class="text-center text-3xl">
+        <span
+          class="rounded-2xl px-5 py-2"
+          class:bg-good={cur.verdict === "correct"}
+          class:text-ink={cur.verdict === "correct"}
+          class:bg-bad={cur.verdict === "wrong"}
+        >
+          «{cur.answerText}»
+        </span>
+      </p>
+    {/if}
+
     {#if st.phase === "voting" && cur.vote}
       <div class="flex items-center justify-center gap-8 text-2xl">
-        <span class="text-muted">«{cur.answerText}»</span>
-        <span class="text-good">за {cur.vote.for}</span>
+        <span class="text-good">согласны {cur.vote.for}</span>
+        <span class="text-muted">нужно {cur.vote.needed}</span>
         <span class="text-bad">против {cur.vote.against}</span>
         {#if cur.vote.pending?.length}
-          <span class="text-muted">ждём {cur.vote.pending.length}</span>
+          <span class="text-muted">молчат {cur.vote.pending.length}</span>
         {/if}
       </div>
     {/if}

@@ -102,19 +102,40 @@
 
       <div class="flex-1"></div>
 
-      {#if st.phase === "voting" && !iAnswer}
+      {#if st.phase === "dispute" && iAnswer}
+        <!-- Оспорить может только тот, чей ответ не совпал. -->
         <div class="space-y-3">
-          <p class="text-center text-muted">Ответ игрока</p>
+          <p class="card border-bad/50 bg-bad/10 p-4 text-center">
+            <span class="block text-muted">Ответ не совпал</span>
+            <span class="text-xl">«{cur.answerText}»</span>
+          </p>
+          <button class="btn-ghost w-full py-5 text-lg" onclick={() => game.send({ t: "dispute" })}>
+            Оспорить
+          </button>
+        </div>
+      {:else if st.phase === "dispute"}
+        <p class="text-center text-lg text-muted">
+          Ответ не совпал. Ждём, будет ли апелляция
+        </p>
+      {:else if st.phase === "voting" && !iAnswer}
+        <div class="space-y-3">
+          <p class="text-center text-muted">
+            {st.players.find((p) => p.id === cur.answererId)?.name ?? ""} оспаривает
+          </p>
           <p class="card p-4 text-center text-xl">«{cur.answerText}»</p>
+          <p class="text-center text-muted">
+            Правильный ответ:
+            <span class="font-semibold text-good">{cur.answers?.[0] ?? ""}</span>
+          </p>
           {#if iVoted}
             <p class="text-center text-muted">Голос принят, ждём остальных</p>
           {:else}
             <div class="grid grid-cols-2 gap-3">
               <button class="btn-good py-5 text-lg" onclick={() => game.send({ t: "vote", accept: true })}>
-                Принять
+                Согласен
               </button>
               <button class="btn-bad py-5 text-lg" onclick={() => game.send({ t: "vote", accept: false })}>
-                Не принять
+                Не согласен
               </button>
             </div>
           {/if}
@@ -146,7 +167,7 @@
       {:else}
         <p class="text-center text-lg text-muted">
           {#if iAnswer && st.phase === "voting"}
-            Ваш ответ на голосовании: за {cur.vote?.for ?? 0}, против {cur.vote?.against ?? 0}
+            Апелляция на голосовании: за {cur.vote?.for ?? 0} из {cur.vote?.needed ?? 0} нужных
           {:else if iAnswer}
             Отвечайте вслух — ведущий слушает
           {:else if cur.answererId}

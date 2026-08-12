@@ -88,18 +88,34 @@ type CurrentView struct {
 	AnswererID string `json:"answererId,omitempty"`
 	// AnswerText — что он ввёл (режим без ведущего).
 	AnswerText string `json:"answerText,omitempty"`
+	// Verdict — итог автоматической сверки введённого ответа с паком.
+	Verdict Verdict `json:"verdict,omitempty"`
+	// Disputed — отвечающий оспорил вердикт, идёт голосование.
+	Disputed bool `json:"disputed,omitempty"`
 	// Wrong — кто уже ответил неверно на этот вопрос: они кнопку не жмут.
 	Wrong []string `json:"wrong,omitempty"`
 
 	Vote *VoteView `json:"vote,omitempty"`
 }
 
+// Verdict — результат сверки введённого ответа с правильным.
+type Verdict string
+
+const (
+	VerdictNone    Verdict = ""
+	VerdictCorrect Verdict = "correct"
+	VerdictWrong   Verdict = "wrong"
+)
+
 type VoteView struct {
+	// For — сколько согласилось с апелляцией.
 	For     int `json:"for"`
 	Against int `json:"against"`
 	// Pending — кто ещё не проголосовал. Отвечающего среди них нет:
-	// он в голосовании не участвует.
+	// свою апелляцию он не судит.
 	Pending []string `json:"pending,omitempty"`
+	// Needed — сколько голосов «за» нужно, чтобы апелляция прошла.
+	Needed int `json:"needed"`
 }
 
 type AtomView struct {
@@ -133,8 +149,12 @@ func (s State) Project(role Role) State {
 		}
 
 		// Пока ответ не раскрыт, он не покидает сервер — кроме телефона
-		// ведущего: тот по нему судит.
-		if s.Phase != PhaseReveal && s.Phase != PhaseGameOver {
+		// ведущего (тот по нему судит) и голосования по апелляции: не зная
+		// правильного ответа, игроки не смогут решить, засчитывать ли спорный.
+		//
+		// Именно поэтому после апелляции вопрос закрывается, а не возвращается
+		// остальным: ответ они уже увидели.
+		if !s.answerVisible() {
 			cur.Reveal = nil
 			if role != RoleHost {
 				cur.Answers = nil
@@ -144,6 +164,11 @@ func (s State) Project(role Role) State {
 	}
 
 	return s
+}
+
+// answerVisible — можно ли показывать правильный ответ всем в этой фазе.
+func (s State) answerVisible() bool {
+	return s.Phase == PhaseReveal || s.Phase == PhaseGameOver || s.Phase == PhaseVoting
 }
 
 // textOnly оставляет только текстовые атомы: медиа на телефоны не уходит,

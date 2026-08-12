@@ -37,9 +37,13 @@ type currentQuestion struct {
 
 	answererID string
 	answerText string
+	// verdict — итог сверки введённого ответа с паком.
+	verdict proto.Verdict
+	// disputed — отвечающий оспорил вердикт и вынес его на голосование.
+	disputed bool
 	// wrong — кто уже ответил неверно: второй раз кнопку они не жмут.
 	wrong map[string]bool
-	// votes — голоса по введённому ответу, playerID → принять.
+	// votes — голоса по апелляции, playerID → согласен.
 	votes map[string]bool
 }
 
@@ -310,8 +314,11 @@ func (g *game) timeout(now time.Time) {
 	case proto.PhaseAnswering, proto.PhaseJudging:
 		// Не ответил вовремя — то же, что ответил неверно.
 		g.resolveAnswer(false, now)
+	case proto.PhaseDispute:
+		// Не стал спорить — вердикт остаётся в силе.
+		g.afterWrong(now)
 	case proto.PhaseVoting:
-		g.tallyVotes(now)
+		g.tallyDispute(now)
 	case proto.PhaseReveal:
 		g.advance(now)
 	case proto.PhaseRoundOver:

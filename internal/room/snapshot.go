@@ -113,6 +113,8 @@ func (g *game) currentView() *proto.CurrentView {
 		Answers:    g.cur.q.Answers,
 		AnswererID: g.cur.answererID,
 		AnswerText: g.cur.answerText,
+		Verdict:    g.cur.verdict,
+		Disputed:   g.cur.disputed,
 	}
 
 	for _, p := range g.players {
@@ -122,15 +124,19 @@ func (g *game) currentView() *proto.CurrentView {
 	}
 
 	if g.phase == proto.PhaseVoting {
-		vv := &proto.VoteView{}
-		for _, accept := range g.cur.votes {
-			if accept {
+		voters := g.eligibleVoters()
+		// Апелляция проходит, если согласны не меньше половины: молчание
+		// считается несогласием, поэтому порог берётся от всех, кто мог
+		// голосовать, а не от подавших голос.
+		vv := &proto.VoteView{Needed: (len(voters) + 1) / 2}
+		for _, agree := range g.cur.votes {
+			if agree {
 				vv.For++
 			} else {
 				vv.Against++
 			}
 		}
-		for _, p := range g.eligibleVoters() {
+		for _, p := range voters {
 			if _, voted := g.cur.votes[p.id]; !voted {
 				vv.Pending = append(vv.Pending, p.id)
 			}

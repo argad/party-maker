@@ -32,7 +32,8 @@ const (
 	PhaseBuzzOpen      Phase = "buzzOpen"      // можно жать кнопку
 	PhaseAnswering     Phase = "answering"     // выигравший кнопку отвечает
 	PhaseJudging       Phase = "judging"       // ведущий судит
-	PhaseVoting        Phase = "voting"        // игроки голосуют (ведущего нет)
+	PhaseDispute       Phase = "dispute"       // ответ не совпал, отвечающий может оспорить
+	PhaseVoting        Phase = "voting"        // игроки решают судьбу апелляции
 	PhaseReveal        Phase = "reveal"        // показан правильный ответ
 	PhaseRoundOver     Phase = "roundOver"     // раунд кончился
 	PhaseGameOver      Phase = "gameOver"      // игра кончилась
@@ -49,6 +50,7 @@ const (
 	CmdPick       = "pick"
 	CmdBuzz       = "buzz"
 	CmdAnswer     = "answer"
+	CmdDispute    = "dispute"
 	CmdVote       = "vote"
 	CmdJudge      = "judge"
 	CmdSetBalance = "setBalance"
@@ -82,7 +84,7 @@ type Command struct {
 	// answer
 	Text string `json:"text,omitempty"`
 
-	// vote, judge
+	// vote (согласен с апелляцией), judge
 	Accept bool `json:"accept,omitempty"`
 
 	// setBalance, setTurn
