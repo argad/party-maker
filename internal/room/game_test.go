@@ -540,19 +540,31 @@ func TestQuestionClosesAfterDispute(t *testing.T) {
 	f.wantPhase(proto.PhaseReveal)
 }
 
-// Спорить не с кем — вердикт окончательный, окна апелляции нет.
-func TestNoDisputeWithoutOtherPlayers(t *testing.T) {
+// Окно апелляции открывается даже в одиночной игре: иначе человек видит
+// только списанные очки и не понимает, куда делась кнопка.
+func TestDisputeOfferedEvenWithoutJudges(t *testing.T) {
 	f := newFixture(t, 1, false)
 	f.openQuestion()
 
 	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
 	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
 
-	if f.g.phase == proto.PhaseDispute {
-		t.Fatal("предложена апелляция, хотя судить её некому")
-	}
+	f.wantPhase(proto.PhaseDispute)
+}
+
+// Но пройти она не может: судить некому, и это выясняется сразу, а не
+// после таймаута.
+func TestDisputeWithoutJudgesRejectedAtOnce(t *testing.T) {
+	f := newFixture(t, 1, false)
+	f.openQuestion()
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
+
+	f.do(f.players[0], proto.Command{T: proto.CmdDispute})
+
+	f.wantPhase(proto.PhaseReveal)
 	if f.players[0].score != -100 {
-		t.Errorf("баланс = %d, ожидался -100", f.players[0].score)
+		t.Errorf("баланс = %d, ожидался -100: апелляцию некому поддержать", f.players[0].score)
 	}
 }
 

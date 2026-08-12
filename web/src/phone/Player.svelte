@@ -13,6 +13,8 @@
   const iAmOut = $derived(cur?.wrong?.includes(me) ?? false);
   const iVoted = $derived(!(cur?.vote?.pending?.includes(me) ?? false));
   const myScore = $derived(st.players.find((p) => p.id === me)?.score ?? 0);
+  // Кто может судить апелляцию: все подключённые, кроме самого отвечавшего.
+  const judges = $derived(st.players.filter((p) => p.id !== me && p.connected).length);
 
   // Текст вопроса на телефон приходит, медиа — нет: его показывает телевизор.
   const questionText = $derived((cur?.scenario ?? []).map((a) => a.text).filter(Boolean).join("\n"));
@@ -80,6 +82,19 @@
       {/if}
     {:else if st.phase === "reveal"}
       <div class="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+        <!-- Вердикт называется прямо: раньше здесь был только правильный
+             ответ зелёным, и после неверной попытки это читалось как
+             «вам засчитано». -->
+        {#if cur?.verdict === "correct"}
+          <p class="text-xl font-bold text-good">Ответ засчитан</p>
+        {:else if cur?.verdict === "wrong"}
+          <p class="text-xl font-bold text-bad">Ответ не засчитан</p>
+          {#if cur?.answerText}
+            <p class="text-muted">
+              {iAnswer ? "вы ответили" : "ответ был"} «{cur.answerText}»
+            </p>
+          {/if}
+        {/if}
         <p class="text-muted">Правильный ответ</p>
         <p class="text-2xl font-bold text-good">{cur?.answers?.[0] ?? ""}</p>
       </div>
@@ -112,6 +127,11 @@
           <button class="btn-ghost w-full py-5 text-lg" onclick={() => game.send({ t: "dispute" })}>
             Оспорить
           </button>
+          {#if judges === 0}
+            <p class="text-center text-sm text-muted">
+              Судить апелляцию некому: в комнате нет других игроков
+            </p>
+          {/if}
         </div>
       {:else if st.phase === "dispute"}
         <p class="text-center text-lg text-muted">

@@ -27,6 +27,10 @@
       case "voting":
         return "Апелляция: согласны?";
       case "reveal":
+        // Вердикт называется прямо: одного правильного ответа на экране мало,
+        // по нему не понять, засчитали попытку или нет.
+        if (cur.verdict === "correct") return "Ответ засчитан";
+        if (cur.verdict === "wrong") return "Ответ не засчитан";
         return "Правильный ответ";
       default:
         return "";
@@ -56,6 +60,7 @@
 
     {#if revealing && cur.answers?.length}
       <div class="pop card border-good/50 bg-good/10 px-8 py-5">
+        <p class="text-lg uppercase tracking-wide text-muted">Правильный ответ</p>
         <p class="tv-question text-good">{cur.answers[0]}</p>
       </div>
     {/if}
@@ -70,8 +75,10 @@
       {status}
     </p>
 
-    <!-- Введённый ответ и вердикт сверки видны всем: это и есть предмет спора. -->
-    {#if cur.answerText && st.phase !== "reveal"}
+    <!-- Введённый ответ и вердикт сверки видны всем: это и есть предмет спора.
+         В раскрытии он остаётся рядом с правильным — так видно, из-за чего
+         не засчитали. -->
+    {#if cur.answerText}
       <p class="text-center text-3xl">
         <span
           class="rounded-2xl px-5 py-2"

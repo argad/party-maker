@@ -194,11 +194,10 @@ func (g *game) checkAnswer(now time.Time) {
 	g.cur.verdict = proto.VerdictWrong
 	g.penalize(g.byID[g.cur.answererID])
 
-	// Спорить не с кем — вердикт окончательный.
-	if len(g.eligibleVoters()) == 0 {
-		g.afterWrong(now)
-		return
-	}
+	// Окно апелляции открывается всегда, даже когда судить её некому:
+	// иначе отвечавший видит только списанные очки и не понимает, почему
+	// обещанной кнопки нет. Апелляция без судей будет отклонена, но об этом
+	// человеку скажут явно.
 	g.phase = proto.PhaseDispute
 	g.deadline = now.Add(time.Duration(g.settings.VoteMS) * time.Millisecond)
 }
@@ -231,6 +230,12 @@ func (g *game) cmdDispute(p *participant, now time.Time) *proto.Error {
 
 	g.cur.disputed = true
 	g.cur.votes = make(map[string]bool)
+
+	// Судить некому — апелляция отклоняется сразу, а не висит до таймаута.
+	if len(g.eligibleVoters()) == 0 {
+		g.tallyDispute(now)
+		return nil
+	}
 	g.phase = proto.PhaseVoting
 	g.deadline = now.Add(time.Duration(g.settings.VoteMS) * time.Millisecond)
 	return nil
