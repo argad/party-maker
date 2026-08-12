@@ -129,7 +129,7 @@ web/          исходники Svelte, Vite
 | Тип | Кто | Полезная нагрузка |
 |---|---|---|
 | `join` | все | `token?`, `name?`, `role?` |
-| `settings` | screen | таймеры, наличие ведущего, способ первого хода |
+| `settings` | screen | таймеры (`readMs`, `buzzMs`, `answerMs`, `appealMs`, `voteMs`), наличие ведущего, способ первого хода |
 | `start` | screen | — |
 | `pick` | игрок в свой ход | `themeIdx`, `questionIdx` |
 | `buzz` | игрок | — |

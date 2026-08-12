@@ -64,9 +64,11 @@
       {:else if state.current}
         <Question {game} st={state} />
       {:else if state.phase === "roundOver"}
-        <div class="flex h-full flex-col items-center justify-center gap-4">
-          <p class="text-2xl text-muted">Раунд окончен</p>
-          <p class="tv-title text-gold">Дальше — {state.round?.name}</p>
+        <div class="flex h-full flex-col items-center justify-center gap-4 text-center">
+          <p class="text-2xl text-muted">Раунд «{state.round?.name}» окончен</p>
+          {#if state.nextRoundName}
+            <p class="tv-title text-gold">Дальше — {state.nextRoundName}</p>
+          {/if}
         </div>
       {:else}
         <Board st={state} />

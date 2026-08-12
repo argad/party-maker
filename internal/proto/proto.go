@@ -153,7 +153,9 @@ type Settings struct {
 	BuzzMS int `json:"buzzMs"`
 	// AnswerMS — сколько даётся на ответ выигравшему кнопку.
 	AnswerMS int `json:"answerMs"`
-	// VoteMS — таймаут голосования, по умолчанию 10 секунд.
+	// AppealMS — сколько есть у отвечавшего, чтобы решиться оспорить вердикт.
+	AppealMS int `json:"appealMs"`
+	// VoteMS — сколько идёт голосование по апелляции.
 	VoteMS int `json:"voteMs"`
 
 	HasHost bool `json:"hasHost"`
@@ -176,6 +178,7 @@ func DefaultSettings() Settings {
 		ReadMS:      5000,
 		BuzzMS:      10000,
 		AnswerMS:    30000,
+		AppealMS:    10000,
 		VoteMS:      10000,
 		HasHost:     false,
 		FirstTurn:   FirstTurnRandom,
@@ -189,6 +192,7 @@ func (s Settings) Normalize() Settings {
 	s.ReadMS = clamp(s.ReadMS, 0, 120_000)
 	s.BuzzMS = clamp(s.BuzzMS, 1000, 120_000)
 	s.AnswerMS = clamp(s.AnswerMS, 1000, 300_000)
+	s.AppealMS = clamp(s.AppealMS, 1000, 120_000)
 	s.VoteMS = clamp(s.VoteMS, 1000, 120_000)
 
 	if s.FirstTurn != FirstTurnHost {

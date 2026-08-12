@@ -20,6 +20,9 @@ export interface Settings {
   readMs: number;
   buzzMs: number;
   answerMs: number;
+  /** Сколько есть у отвечавшего, чтобы решиться оспорить вердикт. */
+  appealMs: number;
+  /** Сколько идёт голосование по апелляции. */
   voteMs: number;
   hasHost: boolean;
   firstTurn: "host" | "random";
@@ -30,6 +33,7 @@ export const defaultSettings = (): Settings => ({
   readMs: 5000,
   buzzMs: 10000,
   answerMs: 30000,
+  appealMs: 10000,
   voteMs: 10000,
   hasHost: false,
   firstTurn: "random",
@@ -113,6 +117,8 @@ export interface State {
   turnPlayerId?: string;
   round?: RoundView;
   current?: CurrentView;
+  /** Имя следующего раунда — только на заставке между раундами. */
+  nextRoundName?: string;
   /** Остаток фазы на момент отправки; клиент отсчитывает сам. */
   remainingMs?: number;
   winnerIds?: string[];

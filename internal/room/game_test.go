@@ -35,6 +35,30 @@ func testPack() *siq.Pack {
 	}
 }
 
+// testPack2 — пак из двух раундов, чтобы проверить переход между ними
+// и финал.
+func testPack2() *siq.Pack {
+	q := func(price int, name string) siq.Question {
+		return siq.Question{
+			Price:    price,
+			Scenario: []siq.Atom{{Kind: siq.AtomText, Text: name}},
+			Answers:  []string{"ответ " + name},
+		}
+	}
+	return &siq.Pack{
+		Name: "Два раунда",
+		Rounds: []siq.Round{
+			{Name: "Раунд 1", Themes: []siq.Theme{
+				{Name: "Тема 1", Questions: []siq.Question{q(100, "r1a"), q(200, "r1b")}},
+			}},
+			{Name: "Раунд 2", Themes: []siq.Theme{
+				{Name: "Тема 2", Questions: []siq.Question{q(300, "r2a"), q(400, "r2b")}},
+			}},
+		},
+		Media: map[string]*siq.Media{},
+	}
+}
+
 type fixture struct {
 	t       *testing.T
 	g       *game
@@ -45,6 +69,11 @@ type fixture struct {
 }
 
 func newFixture(t *testing.T, players int, hasHost bool) *fixture {
+	t.Helper()
+	return newFixtureWith(t, players, hasHost, testPack())
+}
+
+func newFixtureWith(t *testing.T, players int, hasHost bool, pack *siq.Pack) *fixture {
 	t.Helper()
 
 	f := &fixture{
@@ -59,7 +88,7 @@ func newFixture(t *testing.T, players int, hasHost bool) *fixture {
 	s.HasHost = hasHost
 	f.g.settings = s.Normalize()
 
-	if e := f.g.setPack(testPack()); e != nil {
+	if e := f.g.setPack(pack); e != nil {
 		t.Fatalf("setPack: %s", e.Message)
 	}
 	if hasHost {
@@ -124,6 +153,23 @@ func (f *fixture) wantPhase(want proto.Phase) {
 	if f.g.phase != want {
 		f.t.Fatalf("фаза = %s, ожидалась %s", f.g.phase, want)
 	}
+}
+
+// playQuestion играет вопрос целиком: первый игрок выбирает его, берёт кнопку,
+// отвечает верно и доводит дело до конца показа ответа.
+func (f *fixture) playQuestion(themeIdx, questionIdx int, answer string) {
+	f.t.Helper()
+
+	// Ход держим за первым игроком, чтобы тест не зависел от жребия.
+	f.g.turnID = f.players[0].id
+	f.do(f.players[0], proto.Command{T: proto.CmdPick, ThemeIdx: themeIdx, QuestionIdx: questionIdx})
+	if f.g.phase == proto.PhaseQuestionShown {
+		f.expire()
+	}
+	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: answer})
+	f.wantPhase(proto.PhaseReveal)
+	f.expire()
 }
 
 // disputed доводит игру до голосования по апелляции: первый игрок берёт
@@ -632,7 +678,75 @@ func TestPlayerDisconnectDoesNotPause(t *testing.T) {
 	}
 }
 
-// --- конец игры ---
+// --- смена раундов и конец игры ---
+
+// Вопросы раунда кончились — идёт заставка, а за ней следующий раунд
+// со свежей сеткой.
+func TestNextRoundStartsAfterLastQuestion(t *testing.T) {
+	f := newFixtureWith(t, 2, false, testPack2())
+	f.start()
+
+	f.playQuestion(0, 0, "ответ r1a")
+	f.wantPhase(proto.PhasePick)
+	f.playQuestion(0, 1, "ответ r1b")
+
+	f.wantPhase(proto.PhaseRoundOver)
+	if f.g.roundIdx != 0 {
+		t.Fatalf("на заставке номер раунда = %d, ожидался 0", f.g.roundIdx)
+	}
+	// Экран показывает, что будет дальше: Round всё ещё описывает доигранный.
+	if got := f.g.snapshot(f.now).NextRoundName; got != "Раунд 2" {
+		t.Errorf("следующий раунд = %q, ожидался %q", got, "Раунд 2")
+	}
+
+	f.expire()
+	f.wantPhase(proto.PhasePick)
+	if f.g.roundIdx != 1 {
+		t.Fatalf("номер раунда = %d, ожидался 1", f.g.roundIdx)
+	}
+	if name := f.g.pack.Rounds[f.g.roundIdx].Name; name != "Раунд 2" {
+		t.Errorf("играем раунд %q, ожидался %q", name, "Раунд 2")
+	}
+	for i, theme := range f.g.taken {
+		for j, taken := range theme {
+			if taken {
+				t.Errorf("клетка %d/%d нового раунда помечена сыгранной", i, j)
+			}
+		}
+	}
+	if f.g.turnID == "" {
+		t.Error("в новом раунде некому ходить")
+	}
+}
+
+// Раунды кончились — игра завершается и объявляет победителя.
+func TestGameOverAfterLastRound(t *testing.T) {
+	f := newFixtureWith(t, 2, false, testPack2())
+	f.start()
+
+	f.playQuestion(0, 0, "ответ r1a")
+	f.playQuestion(0, 1, "ответ r1b")
+	f.wantPhase(proto.PhaseRoundOver)
+	f.expire()
+
+	f.playQuestion(0, 0, "ответ r2a")
+	f.wantPhase(proto.PhasePick)
+	f.playQuestion(0, 1, "ответ r2b")
+
+	f.wantPhase(proto.PhaseGameOver)
+
+	st := f.g.snapshot(f.now)
+	if len(st.WinnerIDs) != 1 || st.WinnerIDs[0] != f.players[0].id {
+		t.Fatalf("победители = %v, ожидался только %q", st.WinnerIDs, f.players[0].id)
+	}
+	// 100 + 200 + 300 + 400
+	if f.players[0].score != 1000 {
+		t.Errorf("баланс победителя = %d, ожидался 1000", f.players[0].score)
+	}
+	if f.g.deadline != (time.Time{}) {
+		t.Error("после конца игры остался работающий таймер")
+	}
+}
 
 func TestGameOverPicksWinners(t *testing.T) {
 	f := newFixture(t, 2, false)

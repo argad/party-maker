@@ -29,6 +29,10 @@ type State struct {
 
 	Round   *RoundView   `json:"round,omitempty"`
 	Current *CurrentView `json:"current,omitempty"`
+	// NextRoundName заполняется в roundOver: на заставке между раундами
+	// экран показывает, что будет дальше, а Round всё ещё описывает
+	// доигранный раунд.
+	NextRoundName string `json:"nextRoundName,omitempty"`
 
 	// RemainingMS — сколько осталось до конца текущей фазы. Считается в момент
 	// отправки, поэтому не зависит от того, насколько верно идут часы клиента.

@@ -199,7 +199,7 @@ func (g *game) checkAnswer(now time.Time) {
 	// обещанной кнопки нет. Апелляция без судей будет отклонена, но об этом
 	// человеку скажут явно.
 	g.phase = proto.PhaseDispute
-	g.deadline = now.Add(time.Duration(g.settings.VoteMS) * time.Millisecond)
+	g.deadline = now.Add(time.Duration(g.settings.AppealMS) * time.Millisecond)
 }
 
 // matchesAnswer — точное совпадение без учёта регистра, по любому из

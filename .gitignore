@@ -11,5 +11,7 @@ node_modules/
 !/internal/web/dist/.gitkeep
 
 # Скомпилированные бинарники.
+# Тильда в конце — то, что Windows оставляет, пересобирая занятый файл.
 /partymaker
 /partymaker.exe
+/partymaker.exe~

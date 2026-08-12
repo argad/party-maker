@@ -48,6 +48,9 @@ func (g *game) snapshot(now time.Time) proto.State {
 	if g.cur != nil {
 		st.Current = g.currentView()
 	}
+	if g.phase == proto.PhaseRoundOver && g.roundIdx+1 < len(g.pack.Rounds) {
+		st.NextRoundName = g.pack.Rounds[g.roundIdx+1].Name
+	}
 	if g.phase == proto.PhaseGameOver {
 		st.WinnerIDs = g.winners()
 	}

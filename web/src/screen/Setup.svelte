@@ -67,7 +67,7 @@
       </select>
     </label>
 
-    {#each [{ key: "readMs", label: "Чтение вопроса" }, { key: "buzzMs", label: "Кнопка открыта" }, { key: "answerMs", label: "Ответ" }, { key: "voteMs", label: "Голосование" }] as row (row.key)}
+    {#each [{ key: "readMs", label: "Чтение вопроса" }, { key: "buzzMs", label: "Кнопка открыта" }, { key: "answerMs", label: "Ответ" }, { key: "appealMs", label: "Апелляция" }, { key: "voteMs", label: "Голосование" }] as row (row.key)}
       <label class="flex items-center justify-between gap-4">
         <span>{row.label}</span>
         <span class="flex items-center gap-2">
@@ -90,6 +90,10 @@
     <p class="text-sm text-muted">
       Кнопка открывается через «чтение вопроса» после его показа. Ноль —
       сразу, для игры без ведущего.
+    </p>
+    <p class="text-sm text-muted">
+      «Апелляция» — сколько есть у ответившего, чтобы нажать «Оспорить»,
+      а «голосование» — сколько остальные решают, согласны ли они.
     </p>
 
     <button class="btn-ghost w-full" onclick={push}>
