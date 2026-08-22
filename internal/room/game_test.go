@@ -76,10 +76,11 @@ func newFixture(t *testing.T, players int, hasHost bool) *fixture {
 func newFixtureWith(t *testing.T, players int, hasHost bool, pack *siq.Pack) *fixture {
 	t.Helper()
 
+	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	f := &fixture{
 		t:   t,
-		now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC),
-		g:   newGame("TEST01", "owner-token", rand.New(rand.NewSource(1))),
+		now: base,
+		g:   newGame("TEST01", "owner-token", rand.New(rand.NewSource(1)), base),
 	}
 
 	f.screen = f.mustJoin("owner-token", "", proto.RoleScreen)

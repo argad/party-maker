@@ -4,24 +4,46 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/argad/party-maker/internal/room"
 	"github.com/argad/party-maker/internal/ws"
 )
 
-// API держит реестр комнат и обслуживает всё, что не игра.
-type API struct {
-	reg *room.Registry
-	log *slog.Logger
-	// baseURL — адрес, который зашивается в QR. Пусто — собирается из запроса.
-	baseURL string
+// Options — то, что зависит от того, где сервер стоит.
+type Options struct {
+	// BaseURL — внешний адрес, который зашивается в QR. Пусто — собирается
+	// из запроса.
+	BaseURL string
+	// MaxPackBytes — предел на размер загружаемого пака. Ноль снимает предел
+	// и годится только для своего сервера в локальной сети.
+	MaxPackBytes int64
+	// TrustProxy разрешает верить X-Forwarded-For. Включать только за своим
+	// обратным прокси: заголовок подделывается.
+	TrustProxy bool
 }
 
-func New(reg *room.Registry, baseURL string, log *slog.Logger) *API {
-	return &API{reg: reg, log: log, baseURL: strings.TrimSuffix(baseURL, "/")}
+// API держит реестр комнат и обслуживает всё, что не игра.
+type API struct {
+	reg  *room.Registry
+	log  *slog.Logger
+	opts Options
+	// rooms ограничивает частоту создания комнат по адресу.
+	rooms *limiter
+}
+
+func New(reg *room.Registry, opts Options, log *slog.Logger) *API {
+	opts.BaseURL = strings.TrimSuffix(opts.BaseURL, "/")
+	return &API{
+		reg:   reg,
+		log:   log,
+		opts:  opts,
+		rooms: newLimiter(roomBurst, roomRefill),
+	}
 }
 
 func (a *API) Routes() *http.ServeMux {
@@ -42,8 +64,17 @@ func (a *API) Routes() *http.ServeMux {
 func cookieName(code string) string { return "pm_screen_" + code }
 
 func (a *API) createRoom(w http.ResponseWriter, r *http.Request) {
+	if !a.rooms.allow(clientIP(r, a.opts.TrustProxy), time.Now()) {
+		a.fail(w, http.StatusTooManyRequests, "слишком часто создаются комнаты, подождите немного", nil)
+		return
+	}
+
 	rm, err := a.reg.Create()
 	if err != nil {
+		if errors.Is(err, room.ErrTooManyRooms) {
+			a.fail(w, http.StatusServiceUnavailable, "сервер занят: слишком много комнат, попробуйте позже", nil)
+			return
+		}
 		a.fail(w, http.StatusInternalServerError, "не удалось создать комнату", err)
 		return
 	}
@@ -54,6 +85,9 @@ func (a *API) createRoom(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		// Только по HTTPS: на голом http браузер такую cookie выбросит,
+		// и экран потеряет доступ к своему же медиа.
+		Secure: isSecure(r),
 	})
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -65,18 +99,24 @@ func (a *API) createRoom(w http.ResponseWriter, r *http.Request) {
 
 // joinURL — ссылка, которую видит игрок в QR-коде.
 func (a *API) joinURL(r *http.Request, code string) string {
-	base := a.baseURL
+	base := a.opts.BaseURL
 	if base == "" {
-		scheme := "https"
-		// За прокси схему знает только он; локально живём по http.
-		if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") == "" {
-			scheme = "http"
-		} else if p := r.Header.Get("X-Forwarded-Proto"); p != "" {
-			scheme = p
+		scheme := "http"
+		if isSecure(r) {
+			scheme = "https"
 		}
 		base = scheme + "://" + r.Host
 	}
 	return base + "/r/" + code
+}
+
+// isSecure — пришёл ли запрос по HTTPS. За обратным прокси TLS терминирует
+// он, поэтому смотрим ещё и на заголовок.
+func isSecure(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 // ownerRoom находит комнату и проверяет, что запрос пришёл от её экрана.

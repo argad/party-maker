@@ -1,10 +1,12 @@
 package room
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -17,16 +19,25 @@ import (
 type Registry struct {
 	log     *slog.Logger
 	baseDir string
+	// maxRooms — потолок на весь сервер. Каждая комната держит горутину
+	// и распакованный пак на диске, поэтому предел нужен даже при защите
+	// по адресу: адресов много, диск один.
+	maxRooms int
 
 	mu    sync.RWMutex
 	rooms map[string]*Room
 }
 
-func NewRegistry(baseDir string, log *slog.Logger) *Registry {
+// ErrTooManyRooms возвращается, когда сервер уже держит предельное число комнат.
+var ErrTooManyRooms = errors.New("слишком много открытых комнат")
+
+// NewRegistry создаёт реестр. maxRooms <= 0 снимает потолок.
+func NewRegistry(baseDir string, maxRooms int, log *slog.Logger) *Registry {
 	return &Registry{
-		log:     log,
-		baseDir: baseDir,
-		rooms:   make(map[string]*Room),
+		log:      log,
+		baseDir:  baseDir,
+		maxRooms: maxRooms,
+		rooms:    make(map[string]*Room),
 	}
 }
 
@@ -34,6 +45,10 @@ func NewRegistry(baseDir string, log *slog.Logger) *Registry {
 func (reg *Registry) Create() (*Room, error) {
 	reg.mu.Lock()
 	defer reg.mu.Unlock()
+
+	if reg.maxRooms > 0 && len(reg.rooms) >= reg.maxRooms {
+		return nil, ErrTooManyRooms
+	}
 
 	code, err := reg.freeCode()
 	if err != nil {
@@ -103,4 +118,50 @@ func (reg *Registry) CloseAll(reason string) {
 		r.Close(reason)
 		<-r.Done()
 	}
+}
+
+// CleanStale выметает папки комнат, оставшиеся от прошлого запуска.
+//
+// Комната убирает за собой сама, но только при штатном закрытии. После
+// падения, OOM или перезагрузки машины распакованные паки остаются лежать
+// навсегда — а это десятки мегабайт на каждую партию.
+//
+// Удаляются только имена, похожие на коды комнат: папка данных может быть
+// общей, и выносить из неё всё подряд нельзя.
+func CleanStale(baseDir string, log *slog.Logger) {
+	entries, err := os.ReadDir(baseDir)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Error("не удалось прочитать папку данных", "dir", baseDir, "err", err)
+		}
+		return
+	}
+
+	var removed int
+	for _, e := range entries {
+		if !e.IsDir() || !looksLikeCode(e.Name()) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(baseDir, e.Name())); err != nil {
+			log.Error("не удалось удалить папку комнаты", "dir", e.Name(), "err", err)
+			continue
+		}
+		removed++
+	}
+
+	if removed > 0 {
+		log.Info("убраны папки комнат от прошлого запуска", "count", removed)
+	}
+}
+
+func looksLikeCode(name string) bool {
+	if len(name) != codeLen {
+		return false
+	}
+	for _, r := range name {
+		if !strings.ContainsRune(codeAlphabet, r) {
+			return false
+		}
+	}
+	return true
 }

@@ -41,8 +41,9 @@ func newEnv(t *testing.T) *env {
 	}
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	reg := room.NewRegistry(t.TempDir(), log)
-	srv := httptest.NewServer(New(reg, "", log).Routes())
+	reg := room.NewRegistry(t.TempDir(), 0, log)
+	opts := Options{MaxPackBytes: 1 << 30}
+	srv := httptest.NewServer(New(reg, opts, log).Routes())
 	t.Cleanup(func() {
 		srv.Close()
 		reg.CloseAll(proto.ReasonShutdown)

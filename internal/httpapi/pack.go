@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -25,9 +27,28 @@ func (a *API) uploadPack(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
+	// Отказываем до того, как примем гигабайты: браузер шлёт длину заранее.
+	limit := a.opts.MaxPackBytes
+	if limit > 0 {
+		if r.ContentLength > limit {
+			a.fail(w, http.StatusRequestEntityTooLarge, tooBig(limit), nil)
+			return
+		}
+		// Заголовку верить нельзя, поэтому режем и сам поток.
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+	}
+
 	tmp := filepath.Join(rm.MediaDir, "upload.siq")
 	size, err := spill(r.Body, tmp)
 	if err != nil {
+		// Недокачанный файл на диске не нужен ни при какой ошибке.
+		os.Remove(tmp)
+
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			a.fail(w, http.StatusRequestEntityTooLarge, tooBig(limit), nil)
+			return
+		}
 		a.fail(w, http.StatusInternalServerError, "не удалось принять файл", err)
 		return
 	}
@@ -66,6 +87,10 @@ func (a *API) uploadPack(w http.ResponseWriter, r *http.Request) {
 		"media":     len(pack.Media),
 		"warnings":  pack.Warnings,
 	})
+}
+
+func tooBig(limit int64) string {
+	return fmt.Sprintf("пак больше %d МБ, столько сервер не принимает", limit/(1<<20))
 }
 
 // spill переливает тело запроса в файл, не держа его в памяти.

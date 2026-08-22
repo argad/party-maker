@@ -88,7 +88,7 @@ type game struct {
 	events []proto.Event
 }
 
-func newGame(code, ownerToken string, rnd *rand.Rand) *game {
+func newGame(code, ownerToken string, rnd *rand.Rand, now time.Time) *game {
 	return &game{
 		code:       code,
 		ownerToken: ownerToken,
@@ -97,6 +97,13 @@ func newGame(code, ownerToken string, rnd *rand.Rand) *game {
 		settings:   proto.DefaultSettings(),
 		byID:       make(map[string]*participant),
 		byToken:    make(map[string]*participant),
+
+		// Комната рождается в ожидании своего экрана, и это то же ожидание,
+		// что и после его обрыва: не пришёл за минуту — закрываемся.
+		// Иначе созданная и брошенная комната висела бы вечно, занимая место
+		// в реестре и папку на диске.
+		paused:        true,
+		pauseDeadline: now.Add(screenGrace),
 	}
 }
 

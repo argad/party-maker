@@ -304,7 +304,7 @@ func TestReconnectReplacesOldConnection(t *testing.T) {
 // Комната закрывает себя сама, снимается из реестра и уносит с собой
 // распакованный пак.
 func TestRegistryClosesRoomAndRemovesMedia(t *testing.T) {
-	reg := NewRegistry(t.TempDir(), quietLog())
+	reg := NewRegistry(t.TempDir(), 0, quietLog())
 
 	r, err := reg.Create()
 	if err != nil {

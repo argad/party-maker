@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -27,6 +28,9 @@ func main() {
 	addr := flag.String("addr", envOr("PM_ADDR", ":8080"), "адрес, на котором слушать")
 	dataDir := flag.String("data", envOr("PM_DATA", filepath.Join(os.TempDir(), "party-maker")), "папка под распакованные паки")
 	baseURL := flag.String("base-url", envOr("PM_BASE_URL", ""), "внешний адрес для ссылок в QR; пусто — брать из запроса")
+	maxPack := flag.Int64("max-pack", envInt("PM_MAX_PACK", 300), "предел на размер пака в МБ; 0 — без предела")
+	maxRooms := flag.Int("max-rooms", int(envInt("PM_MAX_ROOMS", 200)), "сколько комнат держать одновременно; 0 — без предела")
+	trustProxy := flag.Bool("trust-proxy", os.Getenv("PM_TRUST_PROXY") != "", "верить X-Forwarded-For; включать только за своим прокси")
 	debug := flag.Bool("debug", os.Getenv("PM_DEBUG") != "", "подробные логи")
 	flag.Parse()
 
@@ -36,36 +40,64 @@ func main() {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
-	if err := run(*addr, *dataDir, *baseURL, log); err != nil {
+	cfg := config{
+		addr:     *addr,
+		dataDir:  *dataDir,
+		maxRooms: *maxRooms,
+		api: httpapi.Options{
+			BaseURL:      *baseURL,
+			MaxPackBytes: *maxPack * (1 << 20),
+			TrustProxy:   *trustProxy,
+		},
+	}
+
+	if err := run(cfg, log); err != nil {
 		log.Error("сервер остановлен с ошибкой", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(addr, dataDir, baseURL string, log *slog.Logger) error {
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+type config struct {
+	addr     string
+	dataDir  string
+	maxRooms int
+	api      httpapi.Options
+}
+
+func run(cfg config, log *slog.Logger) error {
+	if err := os.MkdirAll(cfg.dataDir, 0o755); err != nil {
 		return err
 	}
+	// После падения или перезагрузки распакованные паки остаются на диске:
+	// комната успевает убрать за собой только при штатном закрытии.
+	room.CleanStale(cfg.dataDir, log)
 
-	reg := room.NewRegistry(dataDir, log)
-	api := httpapi.New(reg, baseURL, log)
+	reg := room.NewRegistry(cfg.dataDir, cfg.maxRooms, log)
+	api := httpapi.New(reg, cfg.api, log)
 
 	mux := api.Routes()
 	// Всё, что не API, отдаёт фронт: он же разбирает /s/CODE и /r/CODE.
 	mux.Handle("GET /", web.Handler())
 
 	srv := &http.Server{
-		Addr:    addr,
+		Addr:    cfg.addr,
 		Handler: mux,
-		// Таймаута на чтение нет намеренно: тело POST /pack — это пак
-		// на десятки-сотни мегабайт, лимита на его размер мы не ставим.
+		// Таймаута на чтение целиком нет намеренно: тело POST /pack — это
+		// пак на десятки-сотни мегабайт, и на медленном аплинке он льётся
+		// минутами. Размер ограничен отдельно, флагом -max-pack.
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 
 	errc := make(chan error, 1)
 	go func() {
-		log.Info("сервер запущен", "addr", addr, "data", dataDir)
+		log.Info("сервер запущен",
+			"addr", cfg.addr,
+			"data", cfg.dataDir,
+			"maxPackMB", cfg.api.MaxPackBytes/(1<<20),
+			"maxRooms", cfg.maxRooms,
+			"trustProxy", cfg.api.TrustProxy,
+		)
 		errc <- srv.ListenAndServe()
 	}()
 
@@ -96,4 +128,12 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+func envInt(key string, def int64) int64 {
+	v, err := strconv.ParseInt(os.Getenv(key), 10, 64)
+	if err != nil {
+		return def
+	}
+	return v
 }

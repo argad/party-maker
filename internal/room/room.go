@@ -65,7 +65,7 @@ func newRoom(code, mediaDir string, log *slog.Logger, onClose func(*Room)) *Room
 		conns:      make(map[*Client]*participant),
 		clientOf:   make(map[string]*Client),
 	}
-	r.g = newGame(code, r.OwnerToken, rand.New(rand.NewSource(time.Now().UnixNano())))
+	r.g = newGame(code, r.OwnerToken, rand.New(rand.NewSource(time.Now().UnixNano())), time.Now())
 	go r.run()
 	return r
 }
