@@ -1,11 +1,11 @@
-# Релиз на VDS с Ubuntu
+# Релиз на VDS с Ubuntu (Apache)
 
 Инструкция для сценария «сервер в интернете, игроки заходят с телефонов через
 WiFi или мобильную связь». Проверено на Ubuntu 22.04 и 24.04.
 
-Схема простая: Caddy терминирует HTTPS и проксирует на `partymaker`, который
-слушает только локальный адрес. Никакой базы, никаких очередей — один процесс
-и папка с распакованными паками.
+Схема: Apache терминирует HTTPS и проксирует на `partymaker`, который слушает
+только локальный адрес. Никакой базы, никаких очередей — один процесс и папка
+с распакованными паками.
 
 ## Что понадобится
 
@@ -49,8 +49,10 @@ file partymaker
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin partymaker
-sudo mkdir -p /var/lib/partymaker
-sudo chown partymaker:partymaker /var/lib/partymaker
+```
+
+```bash
+sudo mkdir -p /var/lib/partymaker && sudo chown partymaker:partymaker /var/lib/partymaker
 ```
 
 ## 3. Залить бинарник
@@ -106,7 +108,7 @@ WantedBy=multi-user.target
 Что здесь важно:
 
 - **`-addr 127.0.0.1:8080`** — наружу порт не смотрит вовсе, снаружи доступен
-	только Caddy
+	только Apache
 - **`-base-url`** — ваш настоящий адрес. Без него в QR-коде окажется то, что
 	пришло в заголовке `Host`, и телефоны могут не найти комнату
 - **`-trust-proxy`** — за прокси все запросы приходят с `127.0.0.1`, и без
@@ -120,49 +122,84 @@ WantedBy=multi-user.target
 sudo systemctl daemon-reload && sudo systemctl enable --now partymaker
 ```
 
-## 5. Caddy и HTTPS
+## 5. Apache
 
 ```bash
-sudo apt install -y debian-keyring debian-archive-keyring apt-transport-https curl
+sudo apt update && sudo apt install -y apache2
+```
+
+Модули. `proxy_wstunnel` обязателен: без него игровой сокет не проксируется.
+`headers` нужен, чтобы сообщить серверу схему запроса.
+
+```bash
+sudo a2enmod proxy proxy_http proxy_wstunnel headers
+```
+
+Конфигурация `/etc/apache2/sites-available/partymaker.conf`:
+
+```apache
+<VirtualHost *:80>
+	ServerName party.example.com
+
+	# Открытым прокси быть не собираемся.
+	ProxyRequests Off
+
+	# Обязательно. Без этого Apache подставит бэкенду свой Host, а библиотека
+	# сокета сверяет Origin именно с Host — и рукопожатие получит 403
+	# с текстом: Origin ... is not authorized for Host 127.0.0.1:8080
+	ProxyPreserveHost On
+
+	# Apache сам ставит X-Forwarded-For, но не ставит схему. Она нужна серверу,
+	# чтобы пометить cookie владельца как Secure и собрать верную ссылку в QR.
+	# Через expr значение останется правильным и в HTTPS-копии от certbot.
+	RequestHeader set X-Forwarded-Proto expr=%{REQUEST_SCHEME}
+
+	# Игровой сокет — отдельным правилом и раньше общего: порядок здесь значим.
+	ProxyPass        /ws ws://127.0.0.1:8080/ws
+	ProxyPassReverse /ws ws://127.0.0.1:8080/ws
+
+	ProxyPass        / http://127.0.0.1:8080/
+	ProxyPassReverse / http://127.0.0.1:8080/
+
+	ErrorLog  ${APACHE_LOG_DIR}/partymaker-error.log
+	CustomLog ${APACHE_LOG_DIR}/partymaker-access.log combined
+</VirtualHost>
+```
+
+Включить свой сайт и выключить заглушку Apache:
+
+```bash
+sudo a2ensite partymaker && sudo a2dissite 000-default
 ```
 
 ```bash
-curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+sudo apache2ctl configtest && sudo systemctl reload apache2
+```
+
+## 6. HTTPS
+
+```bash
+sudo apt install -y certbot python3-certbot-apache
 ```
 
 ```bash
-curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
+sudo certbot --apache -d party.example.com
 ```
+
+Certbot выпустит сертификат, создаст рядом виртуальный хост на 443, скопировав
+в него правила проксирования, и предложит включить переадресацию с HTTP.
+Соглашайтесь: телефоны должны приходить только по HTTPS, иначе браузер
+заблокирует сокет как смешанный контент. Продление certbot берёт на себя.
+
+Убедитесь, что в HTTPS-хосте на месте и `ProxyPreserveHost On`, и правило
+для `/ws`: certbot копирует директивы, но проверить дешевле, чем ловить
+потом 403 на рукопожатии.
 
 ```bash
-sudo apt update && sudo apt install -y caddy
+sudo grep -E "ProxyPreserveHost|/ws|X-Forwarded-Proto" /etc/apache2/sites-available/partymaker-le-ssl.conf
 ```
 
-`/etc/caddy/Caddyfile` целиком:
-
-```caddyfile
-party.example.com {
-	reverse_proxy 127.0.0.1:8080
-}
-```
-
-Этого достаточно. Caddy сам получит сертификат Let's Encrypt, сам будет его
-продлевать, сам корректно проксирует WebSocket и проставит `X-Forwarded-For`
-и `X-Forwarded-Proto` — на них опираются ограничение частоты и признак
-`Secure` у cookie.
-
-Сжатие не включаю намеренно: медиа из паков уже сжато, а фронт весит 83 КБ —
-экономить нечего, а процессорное время тратилось бы на каждый мегабайт видео.
-
-```bash
-sudo systemctl reload caddy
-```
-
-Если поставите `request_body max_size`, значение должно быть **не меньше**
-`-max-pack`, иначе Caddy отрежет загрузку раньше сервера и человек увидит
-непонятную ошибку.
-
-## 6. Файрвол
+## 7. Файрвол
 
 ```bash
 sudo ufw allow OpenSSH && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw enable
@@ -170,7 +207,7 @@ sudo ufw allow OpenSSH && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sud
 
 Порт 8080 открывать не нужно: он слушает только петлевой адрес.
 
-## 7. Проверка
+## 8. Проверка
 
 ```bash
 curl -sI https://party.example.com/ | head -1
@@ -179,7 +216,7 @@ curl -sI https://party.example.com/ | head -1
 Должен ответить `HTTP/2 200`. Дальше — открыть адрес в браузере, создать
 комнату, загрузить пак и зайти с телефона по QR.
 
-Логи:
+Логи сервера:
 
 ```bash
 sudo journalctl -u partymaker -f
@@ -187,6 +224,36 @@ sudo journalctl -u partymaker -f
 
 При старте в логе видно параметры запуска: адрес, папку данных, лимиты
 и признак доверия прокси. Если что-то настроено не так, это видно сразу.
+
+Логи прокси:
+
+```bash
+sudo tail -f /var/log/apache2/partymaker-error.log
+```
+
+## Если что-то не работает
+
+**Интерфейс бесконечно пишет «Подключаемся…».** Это сокет. Проверьте, что
+включён `proxy_wstunnel` и что правило `/ws` стоит **выше** общего
+`ProxyPass /`: выигрывает то, которое идёт первым.
+
+**403 на рукопожатии, в логе `Origin ... is not authorized for Host`.**
+Потерялся `ProxyPreserveHost On` — скорее всего в HTTPS-хосте, созданном
+certbot.
+
+**Комната создаётся, но телефон по QR попадает не туда.** Не задан или задан
+неверно `-base-url`.
+
+**Пак не загружается на большом файле.** Сначала проверьте, что размер
+укладывается в `-max-pack`: сервер отвечает понятным текстом и кодом 413.
+Если дело не в этом — смотрите `LimitRequestBody` (по умолчанию не ограничен)
+и `RequestReadTimeout` из `/etc/apache2/conf-enabled/reqtimeout.conf`.
+Стандартное `body=20,MinRate=500` продлевает время по мере поступления данных
+и обычно не мешает, но на очень медленном канале это первый подозреваемый.
+
+**Сокет рвётся после нескольких минут тишины.** `ProxyTimeout` по умолчанию
+300 секунд. Клиент пингует каждые 15, поэтому тишины такой длины не бывает —
+но если правили таймауты, помните об этом.
 
 ## Обновление
 
@@ -201,8 +268,8 @@ scp partymaker root@ВАШ_АДРЕС:/tmp/partymaker
 sudo systemctl stop partymaker && sudo install -m 0755 /tmp/partymaker /usr/local/bin/partymaker && sudo systemctl start partymaker
 ```
 
-Папки от прерванных партий подметает сам сервер при следующем запуске —
-специально чистить `/var/lib/partymaker` не нужно.
+Apache трогать не нужно — он проксирует, а не раздаёт файлы. Папки от
+прерванных партий подметает сам сервер при следующем запуске.
 
 ## Сколько ресурсов
 
@@ -240,8 +307,8 @@ df -h /var/lib/partymaker
 ## О чём помнить
 
 **Комната живёт, пока жива вкладка экрана.** Ноутбук у телевизора заснул
-дольше чем на минуту — партия закрыта. Это осознанное решение, см.
-[product.md](product.md).
+дольше чем на минуту — партия закрыта. Так же закрывается и комната, которую
+создали, но экраном так и не открыли.
 
 **Рестарт сервера убивает все партии.** Персистентности нет и не планируется:
 `Restart=on-failure` поднимет упавший процесс, но игры не вернёт.
