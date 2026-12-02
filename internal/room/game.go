@@ -35,8 +35,9 @@ type currentQuestion struct {
 	themeName             string
 	q                     siq.Question
 
-	answererID string
-	answerText string
+	answererID    string
+	answerText    string
+	aiUnavailable bool
 	// verdict — итог сверки введённого ответа с паком.
 	verdict proto.Verdict
 	// disputed — отвечающий оспорил вердикт и вынес его на голосование.
@@ -55,6 +56,7 @@ type currentQuestion struct {
 //
 // Ни одно поле не защищено мьютексом: у game один владелец — горутина комнаты.
 type game struct {
+	beginCheck func(siq.Question, string)
 	code       string
 	ownerToken string
 	rnd        *rand.Rand

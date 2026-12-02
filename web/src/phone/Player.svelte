@@ -117,11 +117,13 @@
 
       <div class="flex-1"></div>
 
-      {#if st.phase === "dispute" && iAnswer}
+      {#if st.phase === "checking"}
+        <p>Проверяем ответ…</p>
+      {:else if st.phase === "dispute" && iAnswer}
         <!-- Оспорить может только тот, чей ответ не совпал. -->
         <div class="space-y-3">
           <p class="card border-bad/50 bg-bad/10 p-4 text-center">
-            <span class="block text-muted">Ответ не совпал</span>
+            <span class="block text-muted">{cur.aiUnavailable ? "ИИ не ответил. Ответ не совпал с паком" : "Ответ не засчитан"}</span>
             <span class="text-xl">«{cur.answerText}»</span>
           </p>
           <button class="btn-ghost w-full py-5 text-lg" onclick={() => game.send({ t: "dispute" })}>

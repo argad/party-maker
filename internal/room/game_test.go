@@ -789,3 +789,35 @@ func TestJudgeRejectedWithoutHost(t *testing.T) {
 
 	f.refuse(f.players[1], proto.Command{T: proto.CmdJudge, Accept: true})
 }
+
+func TestSemanticCheckScoring(t *testing.T) {
+	for _, accepted := range []bool{false, true} {
+		f := newFixture(t, 2, false)
+		f.openQuestion()
+		calls := 0
+		f.g.beginCheck = func(siq.Question, string) { calls++ }
+		p := f.players[0]
+		f.do(p, proto.Command{T: proto.CmdBuzz})
+		cmd := proto.Command{T: proto.CmdAnswer, Text: "другая формулировка"}
+		f.do(p, cmd)
+		f.wantPhase(proto.PhaseChecking)
+		f.refuse(p, cmd)
+		if calls != 1 || p.score != 0 || !f.g.deadline.IsZero() {
+			t.Fatal("unexpected scoring or timer during check")
+		}
+		f.g.finishCheck(accepted, f.now)
+		if accepted {
+			f.wantPhase(proto.PhaseReveal)
+			if p.score != 100 {
+				t.Fatal(p.score)
+			}
+		} else {
+			f.wantPhase(proto.PhaseDispute)
+			if p.score != -100 {
+				t.Fatal(p.score)
+			}
+			f.do(p, proto.Command{T: proto.CmdDispute})
+			f.wantPhase(proto.PhaseVoting)
+		}
+	}
+}

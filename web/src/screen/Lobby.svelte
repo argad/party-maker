@@ -5,7 +5,7 @@
 
   let { game, st, code }: { game: Game; st: State; code: string } = $props();
 
-  const joinUrl = $derived(`${location.origin}/r/${code}`);
+  const joinUrl = $derived(sessionStorage.getItem(`pm:invite:${code}`));
   const needHost = $derived(st.settings.hasHost && !st.host?.connected);
   const canStart = $derived(st.players.length > 0 && !needHost);
 
@@ -28,7 +28,7 @@
     />
     <p class="text-sm text-muted">Наведите камеру телефона</p>
     <p class="font-mono text-4xl font-black tracking-[0.2em] text-gold">{code}</p>
-    <p class="break-all text-sm text-muted">{joinUrl}</p>
+    {#if joinUrl}<p class="break-all text-sm text-muted">{joinUrl}</p>{/if}
   </section>
 
   <section class="space-y-6">

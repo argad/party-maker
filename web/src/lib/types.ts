@@ -8,6 +8,7 @@ export type Phase =
   | "pick"
   | "questionShown"
   | "buzzOpen"
+  | "checking"
   | "answering"
   | "judging"
   | "dispute"
@@ -100,6 +101,7 @@ export interface CurrentView {
   answerText?: string;
   verdict?: Verdict;
   /** Отвечающий оспорил вердикт, идёт голосование. */
+  aiUnavailable?: boolean;
   disputed?: boolean;
   wrong?: string[];
   vote?: VoteView;

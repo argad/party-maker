@@ -20,6 +20,7 @@
         return "Жмите кнопку!";
       case "answering":
         return `Отвечает ${answerer?.name ?? ""}`;
+      case "checking": return "Проверяем ответ…";
       case "judging":
         return `Ведущий принимает ответ ${answerer?.name ?? ""}`;
       case "dispute":

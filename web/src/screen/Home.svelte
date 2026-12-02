@@ -16,6 +16,7 @@
     try {
       const room = await createRoom();
       // Тем же ключом пользуется Game при role="screen".
+      sessionStorage.setItem(`pm:invite:${room.code}`, room.joinUrl);
       localStorage.setItem(`pm:screen:${room.code}`, room.ownerToken);
       onCreated(room.code);
     } catch (e) {

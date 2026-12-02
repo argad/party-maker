@@ -146,6 +146,7 @@ func (g *game) cmdBuzz(p *participant, now time.Time) *proto.Error {
 	// Калибровки в MVP нет — см. docs/tech.md.
 	g.cur.answererID = p.id
 	g.cur.answerText = ""
+	g.cur.aiUnavailable = false
 	g.emit(proto.Event{Kind: proto.EventBuzzWon, PlayerID: p.id})
 
 	limit := time.Duration(g.settings.AnswerMS) * time.Millisecond
@@ -185,7 +186,18 @@ func (g *game) cmdAnswer(p *participant, c proto.Command, now time.Time) *proto.
 // окно, чтобы оспорить вердикт: формулировки в паках бывают такими, что
 // буквальное совпадение недостижимо.
 func (g *game) checkAnswer(now time.Time) {
-	if g.cur.q.Matches(g.cur.answerText) {
+	matched := g.cur.q.Matches(g.cur.answerText)
+	if !matched && g.beginCheck != nil {
+		g.phase = proto.PhaseChecking
+		g.deadline = time.Time{}
+		g.beginCheck(g.cur.q, g.cur.answerText)
+		return
+	}
+	g.finishCheck(matched, now)
+}
+
+func (g *game) finishCheck(accepted bool, now time.Time) {
+	if accepted {
 		g.cur.verdict = proto.VerdictCorrect
 		g.resolveAnswer(true, now)
 		return

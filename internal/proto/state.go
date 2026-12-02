@@ -95,7 +95,8 @@ type CurrentView struct {
 	// Verdict — итог автоматической сверки введённого ответа с паком.
 	Verdict Verdict `json:"verdict,omitempty"`
 	// Disputed — отвечающий оспорил вердикт, идёт голосование.
-	Disputed bool `json:"disputed,omitempty"`
+	AIUnavailable bool `json:"aiUnavailable,omitempty"`
+	Disputed      bool `json:"disputed,omitempty"`
 	// Wrong — кто уже ответил неверно на этот вопрос: они кнопку не жмут.
 	Wrong []string `json:"wrong,omitempty"`
 

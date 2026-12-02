@@ -108,16 +108,17 @@ func (g *game) roundView() *proto.RoundView {
 
 func (g *game) currentView() *proto.CurrentView {
 	cur := &proto.CurrentView{
-		ThemeName:  g.cur.themeName,
-		Price:      g.cur.q.Price,
-		Special:    string(g.cur.q.Special),
-		Scenario:   g.atoms(g.cur.q.Scenario),
-		Reveal:     g.atoms(g.cur.q.Reveal),
-		Answers:    g.cur.q.Answers,
-		AnswererID: g.cur.answererID,
-		AnswerText: g.cur.answerText,
-		Verdict:    g.cur.verdict,
-		Disputed:   g.cur.disputed,
+		ThemeName:     g.cur.themeName,
+		Price:         g.cur.q.Price,
+		Special:       string(g.cur.q.Special),
+		Scenario:      g.atoms(g.cur.q.Scenario),
+		Reveal:        g.atoms(g.cur.q.Reveal),
+		Answers:       g.cur.q.Answers,
+		AnswererID:    g.cur.answererID,
+		AnswerText:    g.cur.answerText,
+		Verdict:       g.cur.verdict,
+		AIUnavailable: g.cur.aiUnavailable,
+		Disputed:      g.cur.disputed,
 	}
 
 	for _, p := range g.players {
