@@ -80,7 +80,7 @@
           </p>
         </div>
       {/if}
-    {:else if st.phase === "reveal"}
+    {:else if st.phase === "reveal" || st.phase === "dispute"}
       <div class="flex flex-1 flex-col items-center justify-center gap-3 text-center">
         <!-- Вердикт называется прямо: раньше здесь был только правильный
              ответ зелёным, и после неверной попытки это читалось как
@@ -97,6 +97,13 @@
         {/if}
         <p class="text-muted">Правильный ответ</p>
         <p class="text-2xl font-bold text-good">{cur?.answers?.[0] ?? ""}</p>
+        {#if st.phase === "dispute"}
+          {#if cur?.appealEligible?.includes(me)}
+            <button class="btn-ghost w-full py-5 text-lg" onclick={() => game.send({ t: "dispute" })}>Оспорить</button>
+            {#if judges === 0}<p class="text-muted">Судить апелляцию некому</p>{/if}
+          {/if}
+          <Timer remaining={game.remainingMs} progress={game.progress} />
+        {/if}
       </div>
     {:else if st.phase === "gameOver"}
       <div class="flex flex-1 flex-col items-center justify-center gap-3 text-center">
@@ -119,32 +126,12 @@
 
       {#if st.phase === "checking"}
         <p>Проверяем ответ…</p>
-      {:else if st.phase === "dispute" && iAnswer}
-        <!-- Оспорить может только тот, чей ответ не совпал. -->
-        <div class="space-y-3">
-          <p class="card border-bad/50 bg-bad/10 p-4 text-center">
-            <span class="block text-muted">{cur.aiUnavailable ? "ИИ не ответил. Ответ не совпал с паком" : "Ответ не засчитан"}</span>
-            <span class="text-xl">«{cur.answerText}»</span>
-          </p>
-          <button class="btn-ghost w-full py-5 text-lg" onclick={() => game.send({ t: "dispute" })}>
-            Оспорить
-          </button>
-          {#if judges === 0}
-            <p class="text-center text-sm text-muted">
-              Судить апелляцию некому: в комнате нет других игроков
-            </p>
-          {/if}
-        </div>
-      {:else if st.phase === "dispute"}
-        <p class="text-center text-lg text-muted">
-          Ответ не совпал. Ждём, будет ли апелляция
-        </p>
       {:else if st.phase === "voting" && !iAnswer}
         <div class="space-y-3">
           <p class="text-center text-muted">
             {st.players.find((p) => p.id === cur.answererId)?.name ?? ""} оспаривает
           </p>
-          <p class="card p-4 text-center text-xl">«{cur.answerText}»</p>
+          {#if cur.answerText}<p class="card p-4 text-center text-xl">«{cur.answerText}»</p>{/if}
           <p class="text-center text-muted">
             Правильный ответ:
             <span class="font-semibold text-good">{cur.answers?.[0] ?? ""}</span>

@@ -7,7 +7,7 @@
   let { game, st }: { game: Game; st: State } = $props();
 
   const cur = $derived(st.current!);
-  const revealing = $derived(st.phase === "reveal");
+  const revealing = $derived(st.phase === "reveal" || st.phase === "dispute");
   const atoms = $derived(revealing ? (cur.reveal ?? cur.scenario ?? []) : (cur.scenario ?? []));
 
   const answerer = $derived(st.players.find((p) => p.id === cur.answererId));
@@ -24,9 +24,9 @@
       case "judging":
         return `Ведущий принимает ответ ${answerer?.name ?? ""}`;
       case "dispute":
-        return `Ответ не совпал — ${answerer?.name ?? ""} может оспорить`;
+        return "Можно оспорить свой отклонённый ответ";
       case "voting":
-        return "Апелляция: согласны?";
+        return `Засчитать ответ игрока ${answerer?.name ?? ""}?`;
       case "reveal":
         // Вердикт называется прямо: одного правильного ответа на экране мало,
         // по нему не понять, засчитали попытку или нет.

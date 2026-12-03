@@ -180,6 +180,8 @@ func (f *fixture) disputed() {
 	f.openQuestion()
 	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
 	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
+	f.wantPhase(proto.PhaseBuzzOpen)
+	f.expire()
 	f.wantPhase(proto.PhaseDispute)
 	f.do(f.players[0], proto.Command{T: proto.CmdDispute})
 	f.wantPhase(proto.PhaseVoting)
@@ -483,12 +485,12 @@ func TestWrongAnswerPenalizedAndOffersDispute(t *testing.T) {
 	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
 	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "ответ a"})
 
-	f.wantPhase(proto.PhaseDispute)
+	f.wantPhase(proto.PhaseBuzzOpen)
 	if f.players[0].score != -100 {
 		t.Errorf("баланс = %d, ожидался -100", f.players[0].score)
 	}
-	if f.g.cur.verdict != proto.VerdictWrong {
-		t.Errorf("вердикт = %q, ожидался %q", f.g.cur.verdict, proto.VerdictWrong)
+	if f.g.cur.rejected[f.players[0].id] != "ответ a" {
+		t.Fatal("не сохранён отклонённый ответ")
 	}
 }
 
@@ -500,6 +502,7 @@ func TestDisputeOnlyByAnswerer(t *testing.T) {
 	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
 	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
 
+	f.expire()
 	err := f.refuse(f.players[1], proto.Command{T: proto.CmdDispute})
 	if err.Code != proto.ErrForbidden {
 		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrForbidden)
@@ -514,7 +517,9 @@ func TestDisputeWindowExpires(t *testing.T) {
 	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
 
 	f.expire()
-	f.wantPhase(proto.PhaseBuzzOpen)
+	f.wantPhase(proto.PhaseDispute)
+	f.expire()
+	f.wantPhase(proto.PhasePick)
 	if f.players[0].score != -100 {
 		t.Errorf("баланс = %d, ожидался -100", f.players[0].score)
 	}
@@ -812,12 +817,54 @@ func TestSemanticCheckScoring(t *testing.T) {
 				t.Fatal(p.score)
 			}
 		} else {
+			f.wantPhase(proto.PhaseBuzzOpen)
+			f.expire()
 			f.wantPhase(proto.PhaseDispute)
 			if p.score != -100 {
 				t.Fatal(p.score)
 			}
 			f.do(p, proto.Command{T: proto.CmdDispute})
 			f.wantPhase(proto.PhaseVoting)
+		}
+	}
+}
+
+func TestFirstRejectedPlayerToDisputeAtReveal(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		f := newFixture(t, 4, hosted)
+		f.openQuestion()
+		for i, answer := range []string{"первая попытка", "вторая попытка", "", "ответ a1"} {
+			p := f.players[i]
+			f.do(p, proto.Command{T: proto.CmdBuzz})
+			if answer == "" {
+				f.expire()
+			} else if hosted {
+				f.do(f.host, proto.Command{T: proto.CmdJudge, Accept: i == 3})
+			} else {
+				f.do(p, proto.Command{T: proto.CmdAnswer, Text: answer})
+			}
+			if i < 3 {
+				f.refuse(f.players[0], proto.Command{T: proto.CmdDispute})
+			}
+		}
+		f.wantPhase(proto.PhaseDispute)
+		cur := projected(t, f, proto.RolePlayer).Current
+		if len(cur.Answers) == 0 || len(cur.AppealEligible) != 2 {
+			t.Fatalf("unexpected reveal: %+v", cur)
+		}
+		f.refuse(f.players[2], proto.Command{T: proto.CmdDispute})
+		f.refuse(f.players[3], proto.Command{T: proto.CmdDispute})
+		f.do(f.players[1], proto.Command{T: proto.CmdDispute})
+		f.refuse(f.players[0], proto.Command{T: proto.CmdDispute})
+		if f.g.cur.answererID != f.players[1].id || (!hosted && f.g.cur.answerText != "вторая попытка") {
+			t.Fatal("на голосование вынесен чужой ответ")
+		}
+		for _, i := range []int{0, 2, 3} {
+			f.do(f.players[i], proto.Command{T: proto.CmdVote, Accept: true})
+		}
+		f.wantPhase(proto.PhaseReveal)
+		if f.players[1].score != 100 || f.players[0].score != -100 || f.players[3].score != 100 {
+			t.Fatal("неверный пересчёт очков")
 		}
 	}
 }

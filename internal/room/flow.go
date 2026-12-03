@@ -119,6 +119,7 @@ func (g *game) cmdPick(p *participant, c proto.Command, now time.Time) *proto.Er
 		questionIdx: c.QuestionIdx,
 		themeName:   theme.Name,
 		q:           theme.Questions[c.QuestionIdx],
+		rejected:    make(map[string]string),
 		wrong:       make(map[string]bool),
 	}
 
@@ -197,31 +198,24 @@ func (g *game) checkAnswer(now time.Time) {
 }
 
 func (g *game) finishCheck(accepted bool, now time.Time) {
-	if accepted {
-		g.cur.verdict = proto.VerdictCorrect
-		g.resolveAnswer(true, now)
-		return
+	if !accepted {
+		g.cur.rejected[g.cur.answererID] = g.cur.answerText
 	}
-
-	g.cur.verdict = proto.VerdictWrong
-	g.penalize(g.byID[g.cur.answererID])
-
-	// Окно апелляции открывается всегда, даже когда судить её некому:
-	// иначе отвечавший видит только списанные очки и не понимает, почему
-	// обещанной кнопки нет. Апелляция без судей будет отклонена, но об этом
-	// человеку скажут явно.
-	g.phase = proto.PhaseDispute
-	g.deadline = now.Add(time.Duration(g.settings.AppealMS) * time.Millisecond)
+	g.resolveAnswer(accepted, now)
 }
 
 func (g *game) cmdDispute(p *participant, now time.Time) *proto.Error {
 	if g.phase != proto.PhaseDispute {
 		return errf(proto.ErrWrongPhase, "сейчас нечего оспаривать")
 	}
-	if p.id != g.cur.answererID {
-		return errf(proto.ErrForbidden, "оспорить может только отвечавший")
+	answer, eligible := g.cur.rejected[p.id]
+	if p.role != proto.RolePlayer || !eligible {
+		return errf(proto.ErrForbidden, "оспорить можно только свой отклонённый ответ")
 	}
 
+	g.cur.answererID = p.id
+	g.cur.answerText = answer
+	g.cur.verdict = proto.VerdictWrong
 	g.cur.disputed = true
 	g.cur.votes = make(map[string]bool)
 
@@ -264,7 +258,7 @@ func (g *game) cmdJudge(p *participant, c proto.Command, now time.Time) *proto.E
 	if g.phase != proto.PhaseJudging {
 		return errf(proto.ErrWrongPhase, "сейчас нечего судить")
 	}
-	g.resolveAnswer(c.Accept, now)
+	g.finishCheck(c.Accept, now)
 	return nil
 }
 
@@ -317,6 +311,7 @@ func (g *game) openBuzz(now time.Time) {
 	g.phase = proto.PhaseBuzzOpen
 	g.cur.answererID = ""
 	g.cur.answerText = ""
+	g.cur.verdict = proto.VerdictNone
 	g.deadline = now.Add(time.Duration(g.settings.BuzzMS) * time.Millisecond)
 }
 
@@ -334,12 +329,14 @@ func (g *game) resolveAnswer(accept bool, now time.Time) {
 	}
 
 	if accept {
+		g.cur.verdict = proto.VerdictCorrect
 		g.award(answerer, g.cur.q.Price)
 		g.turnID = answerer.id
 		g.startReveal(now)
 		return
 	}
 
+	g.cur.verdict = proto.VerdictWrong
 	g.penalize(answerer)
 	g.afterWrong(now)
 }
@@ -409,6 +406,11 @@ func (g *game) tallyDispute(now time.Time) {
 }
 
 func (g *game) startReveal(now time.Time) {
+	if len(g.cur.rejected) > 0 && !g.cur.disputed {
+		g.phase = proto.PhaseDispute
+		g.deadline = now.Add(time.Duration(g.settings.AppealMS) * time.Millisecond)
+		return
+	}
 	g.phase = proto.PhaseReveal
 	g.deadline = now.Add(revealMS * time.Millisecond)
 }

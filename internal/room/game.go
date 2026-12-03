@@ -44,6 +44,8 @@ type currentQuestion struct {
 	disputed bool
 	// wrong — кто уже ответил неверно: второй раз кнопку они не жмут.
 	wrong map[string]bool
+	// rejected хранит отклонённые ответы. Пустая строка означает устный ответ.
+	rejected map[string]string
 	// votes — голоса по апелляции, playerID → согласен.
 	votes map[string]bool
 }
@@ -323,12 +325,9 @@ func (g *game) timeout(now time.Time) {
 	case proto.PhaseAnswering, proto.PhaseJudging:
 		// Не ответил вовремя — то же, что ответил неверно.
 		g.resolveAnswer(false, now)
-	case proto.PhaseDispute:
-		// Не стал спорить — вердикт остаётся в силе.
-		g.afterWrong(now)
 	case proto.PhaseVoting:
 		g.tallyDispute(now)
-	case proto.PhaseReveal:
+	case proto.PhaseReveal, proto.PhaseDispute:
 		g.advance(now)
 	case proto.PhaseRoundOver:
 		g.startRound(now)

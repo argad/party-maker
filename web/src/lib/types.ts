@@ -103,6 +103,7 @@ export interface CurrentView {
   /** Отвечающий оспорил вердикт, идёт голосование. */
   aiUnavailable?: boolean;
   disputed?: boolean;
+  appealEligible?: string[];
   wrong?: string[];
   vote?: VoteView;
 }

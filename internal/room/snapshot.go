@@ -122,6 +122,9 @@ func (g *game) currentView() *proto.CurrentView {
 	}
 
 	for _, p := range g.players {
+		if _, ok := g.cur.rejected[p.id]; ok && g.phase == proto.PhaseDispute {
+			cur.AppealEligible = append(cur.AppealEligible, p.id)
+		}
 		if g.cur.wrong[p.id] {
 			cur.Wrong = append(cur.Wrong, p.id)
 		}
