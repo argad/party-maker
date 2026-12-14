@@ -298,7 +298,7 @@ func TestPlayOneQuestion(t *testing.T) {
 	if st.TurnPlayerID == bob.self.PlayerID {
 		picker, other = bob, alice
 	}
-	picker.send(proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
+	screen.send(proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
 
 	st = screen.waitState("кнопка открыта", func(s *proto.State) bool {
 		return s.Phase == proto.PhaseBuzzOpen
@@ -355,7 +355,7 @@ func TestPlayerSocketNeverCarriesAnswer(t *testing.T) {
 	screen.send(proto.Command{T: proto.CmdStart})
 	screen.waitState("игра началась", func(s *proto.State) bool { return s.Phase == proto.PhasePick })
 
-	alice.send(proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
+	screen.send(proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
 	st := alice.waitState("кнопка открыта", func(s *proto.State) bool {
 		return s.Phase == proto.PhaseBuzzOpen
 	})

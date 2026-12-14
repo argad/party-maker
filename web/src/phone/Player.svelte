@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { theme as design } from "../lib/theme.svelte";
+  import Buddy, { tint } from "../ui/Buddy.svelte";
   import Timer from "../ui/Timer.svelte";
   import type { Game } from "../lib/game.svelte";
   import type { State } from "../lib/types";
@@ -10,9 +12,12 @@
   const cur = $derived(st.current);
   const myTurn = $derived(st.turnPlayerId === me);
   const iAnswer = $derived(cur?.answererId === me);
-  const iAmOut = $derived(cur?.wrong?.includes(me) ?? false);
+  const iPassed = $derived(cur?.passed?.includes(me) ?? false);
+  const iAmOut = $derived(iPassed || cur?.wrong?.includes(me));
   const iVoted = $derived(!(cur?.vote?.pending?.includes(me) ?? false));
-  const myScore = $derived(st.players.find((p) => p.id === me)?.score ?? 0);
+  const index = $derived(st.players.findIndex((p) => p.id === me));
+  const player = $derived(st.players[index]);
+  const myScore = $derived(player?.score ?? 0);
   // Кто может судить апелляцию: все подключённые, кроме самого отвечавшего.
   const judges = $derived(st.players.filter((p) => p.id !== me && p.connected).length);
 
@@ -32,9 +37,13 @@
   }
 </script>
 
-<div class="flex min-h-dvh flex-col">
+<div class="flex min-h-(--page-height) flex-col" class:buzzing={st.phase === "buzzOpen" && !st.paused}>
   <header class="flex items-center justify-between border-b border-line px-4 py-3">
-    <span class="text-sm text-muted">{st.round?.name ?? "party maker"}</span>
+    {#if design.gang && player}
+      <span class="identity"><Buddy {index} /><span class="truncate">{player.name}</span></span>
+    {:else}
+      <span class="text-sm text-muted">{st.round?.name ?? "party maker"}</span>
+    {/if}
     <span class="text-xl font-black tabular-nums" class:text-bad={myScore < 0}>{myScore}</span>
   </header>
 
@@ -43,6 +52,7 @@
       <p class="card p-6 text-center text-lg">Ждём, пока вернётся экран…</p>
     {:else if st.phase === "lobby"}
       <div class="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+        {#if design.gang}<div class="w-40"><Buddy {index} /></div>{/if}
         <p class="text-xl">Вы в игре</p>
         <p class="text-muted">Ждём, пока экран запустит партию</p>
         <p class="text-muted">Игроков: {st.players.length}</p>
@@ -51,8 +61,8 @@
       {#if myTurn}
         <p class="text-center text-lg font-semibold text-gold">Ваш ход — выбирайте вопрос</p>
         <div class="space-y-3">
-          {#each st.round?.themes ?? [] as theme, ti (theme.name)}
-            <div class="space-y-2">
+          {#each st.round?.themes ?? [] as theme, ti (ti)}
+            <div class="pick-row space-y-2" style:--tint={tint(ti)}>
               <p class="text-sm font-bold uppercase text-muted">{theme.name}</p>
               <div class="flex flex-wrap gap-2">
                 {#each theme.questions as cell, qi (qi)}
@@ -85,6 +95,10 @@
         <!-- Вердикт называется прямо: раньше здесь был только правильный
              ответ зелёным, и после неверной попытки это читалось как
              «вам засчитано». -->
+        {#if design.gang}
+          {@const mood = iAnswer && cur?.verdict ? (cur.verdict === "wrong" ? -1 : 1) : 0}
+          <div class="w-32"><Buddy {index} {mood} /></div>
+        {/if}
         {#if cur?.verdict === "correct"}
           <p class="text-xl font-bold text-good">Ответ засчитан</p>
         {:else if cur?.verdict === "wrong"}
@@ -107,13 +121,14 @@
       </div>
     {:else if st.phase === "gameOver"}
       <div class="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+        {#if design.gang}<div class="w-40"><Buddy {index} mood={st.winnerIds?.includes(me) ? 1 : 0} /></div>{/if}
         <p class="text-3xl font-black text-gold">
           {st.winnerIds?.includes(me) ? "Победа!" : "Игра окончена"}
         </p>
         <p class="text-xl">Ваш результат: {myScore}</p>
       </div>
     {:else if cur}
-      <div class="space-y-2">
+      <div class="prompt space-y-2">
         <p class="text-sm uppercase text-muted">{cur.themeName} · {cur.price}</p>
         {#if questionText}
           <p class="text-lg leading-snug">{questionText}</p>
@@ -166,13 +181,17 @@
         </form>
       {:else if st.phase === "buzzOpen"}
         <button
-          class="tap w-full rounded-3xl bg-gold py-12 text-3xl font-black text-ink disabled:bg-ink-3 disabled:text-muted"
+          class="buzzer tap w-full rounded-3xl bg-gold py-12 text-3xl font-black text-ink disabled:bg-ink-3 disabled:text-muted"
           class:ring-live={!iAmOut}
           disabled={iAmOut}
           onclick={buzz}
         >
-          {iAmOut ? "Вы уже отвечали" : "ОТВЕТИТЬ"}
+          {#if design.gang && !iAmOut}<Buddy eyes />{/if}
+          {iPassed ? "Вы сказали пас" : iAmOut ? "Вы уже отвечали" : design.gang ? "Ответить" : "ОТВЕТИТЬ"}
         </button>
+        {#if !iAmOut}
+          <button class="pass btn-ghost w-full" onclick={() => game.send({ t: "pass" })}>Пас</button>
+        {/if}
       {:else}
         <p class="text-center text-lg text-muted">
           {#if iAnswer && st.phase === "voting"}

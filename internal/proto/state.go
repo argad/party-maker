@@ -99,6 +99,7 @@ type CurrentView struct {
 	Disputed      bool `json:"disputed,omitempty"`
 	// Wrong — кто уже ответил неверно на этот вопрос: они кнопку не жмут.
 	AppealEligible []string `json:"appealEligible,omitempty"`
+	Passed         []string `json:"passed,omitempty"`
 	Wrong          []string `json:"wrong,omitempty"`
 
 	Vote *VoteView `json:"vote,omitempty"`

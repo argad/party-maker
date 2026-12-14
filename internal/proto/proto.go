@@ -49,6 +49,8 @@ const (
 	CmdSettings   = "settings"
 	CmdStart      = "start"
 	CmdPick       = "pick"
+	CmdSkip       = "skip"
+	CmdPass       = "pass"
 	CmdBuzz       = "buzz"
 	CmdAnswer     = "answer"
 	CmdDispute    = "dispute"

@@ -68,6 +68,40 @@ type fixture struct {
 	now     time.Time
 }
 
+func TestPlayersPassQuestion(t *testing.T) {
+	f := newFixture(t, 2, true)
+	f.start()
+	f.do(f.screen, proto.Command{T: proto.CmdPick})
+	pass := proto.Command{T: proto.CmdPass}
+	f.refuse(f.players[0], pass)
+	f.expire()
+	deadline := f.g.deadline
+	f.refuse(f.host, pass)
+	f.do(f.players[0], pass)
+	f.wantPhase(proto.PhaseBuzzOpen)
+	f.refuse(f.players[0], proto.Command{T: proto.CmdBuzz})
+	if f.g.deadline != deadline {
+		t.Fatal("первый пас изменил таймер")
+	}
+	f.do(f.players[1], pass)
+	f.wantPhase(proto.PhasePick)
+}
+
+func TestScreenSkipsQuestion(t *testing.T) {
+	f := newFixture(t, 1, true)
+	f.start()
+	f.do(f.screen, proto.Command{T: proto.CmdPick})
+	skip := proto.Command{T: proto.CmdSkip}
+	f.refuse(f.host, skip)
+	f.refuse(f.players[0], skip)
+	f.do(f.screen, skip)
+	f.wantPhase(proto.PhasePick)
+	if f.g.cur != nil || !f.g.deadline.IsZero() || !f.g.taken[0][0] {
+		t.Fatal("пропуск должен закрыть вопрос и остановить его таймер")
+	}
+	f.refuse(f.screen, skip)
+}
+
 func newFixture(t *testing.T, players int, hasHost bool) *fixture {
 	t.Helper()
 	return newFixtureWith(t, players, hasHost, testPack())
@@ -163,7 +197,7 @@ func (f *fixture) playQuestion(themeIdx, questionIdx int, answer string) {
 
 	// Ход держим за первым игроком, чтобы тест не зависел от жребия.
 	f.g.turnID = f.players[0].id
-	f.do(f.players[0], proto.Command{T: proto.CmdPick, ThemeIdx: themeIdx, QuestionIdx: questionIdx})
+	f.do(f.screen, proto.Command{T: proto.CmdPick, ThemeIdx: themeIdx, QuestionIdx: questionIdx})
 	if f.g.phase == proto.PhaseQuestionShown {
 		f.expire()
 	}
@@ -191,7 +225,7 @@ func (f *fixture) disputed() {
 func (f *fixture) openQuestion() {
 	f.t.Helper()
 	f.start()
-	f.do(f.players[0], proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
+	f.do(f.screen, proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
 	f.wantPhase(proto.PhaseQuestionShown)
 	f.expire()
 	f.wantPhase(proto.PhaseBuzzOpen)
@@ -319,14 +353,16 @@ func TestReturnedPlayerDoesNotGetTurnBack(t *testing.T) {
 
 // --- выбор вопроса ---
 
-func TestPickOnlyByTurnPlayer(t *testing.T) {
-	f := newFixture(t, 2, false)
+func TestPlayerPickRequiresTurn(t *testing.T) {
+	f := newFixture(t, 2, true)
 	f.start()
 
-	err := f.refuse(f.players[1], proto.Command{T: proto.CmdPick})
-	if err.Code != proto.ErrNotYourTurn {
-		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrNotYourTurn)
+	cmd := proto.Command{T: proto.CmdPick}
+	f.refuse(f.host, cmd)
+	if err := f.refuse(f.players[1], cmd); err.Code != proto.ErrNotYourTurn {
+		t.Fatalf("код ошибки = %s, ожидался %s", err.Code, proto.ErrNotYourTurn)
 	}
+	f.do(f.players[0], cmd)
 }
 
 func TestPickTakenCellRejected(t *testing.T) {
@@ -340,7 +376,7 @@ func TestPickTakenCellRejected(t *testing.T) {
 	f.wantPhase(proto.PhasePick)
 
 	f.g.turnID = f.players[0].id
-	err := f.refuse(f.players[0], proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
+	err := f.refuse(f.screen, proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
 	if err.Code != proto.ErrTaken {
 		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrTaken)
 	}
@@ -775,13 +811,14 @@ func TestGameOverPicksWinners(t *testing.T) {
 
 // --- права ведущего ---
 
-func TestSetBalanceHostOnly(t *testing.T) {
+func TestSetBalanceScreenOnly(t *testing.T) {
 	f := newFixture(t, 2, true)
 	f.start()
 
 	f.refuse(f.players[0], proto.Command{T: proto.CmdSetBalance, PlayerID: f.players[1].id, Value: 999})
 
-	f.do(f.host, proto.Command{T: proto.CmdSetBalance, PlayerID: f.players[1].id, Value: 999})
+	f.refuse(f.host, proto.Command{T: proto.CmdSetBalance, PlayerID: f.players[1].id, Value: 999})
+	f.do(f.screen, proto.Command{T: proto.CmdSetBalance, PlayerID: f.players[1].id, Value: 999})
 	if f.players[1].score != 999 {
 		t.Errorf("баланс = %d, ожидался 999", f.players[1].score)
 	}

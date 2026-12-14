@@ -24,9 +24,9 @@
   const state = $derived(game.state);
 </script>
 
-<div class="safe">
+<div class="handset safe">
   {#if game.fatal}
-    <div class="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
+    <div class="flex min-h-(--page-height) flex-col items-center justify-center gap-4 p-6 text-center">
       <p class="text-xl font-bold text-bad">{game.fatal}</p>
       <button
         class="btn-ghost"
@@ -40,7 +40,7 @@
       </button>
     </div>
   {:else if !state}
-    <div class="flex min-h-dvh items-center justify-center text-muted">
+    <div class="flex min-h-(--page-height) items-center justify-center text-muted">
       {game.live ? "Входим…" : "Подключаемся…"}
     </div>
   {:else}

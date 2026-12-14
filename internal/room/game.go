@@ -43,7 +43,8 @@ type currentQuestion struct {
 	// disputed — отвечающий оспорил вердикт и вынес его на голосование.
 	disputed bool
 	// wrong — кто уже ответил неверно: второй раз кнопку они не жмут.
-	wrong map[string]bool
+	wrong  map[string]bool
+	passed map[string]bool
 	// rejected хранит отклонённые ответы. Пустая строка означает устный ответ.
 	rejected map[string]string
 	// votes — голоса по апелляции, playerID → согласен.

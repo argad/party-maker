@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { theme } from "../lib/theme.svelte";
   import { Game } from "../lib/game.svelte";
   import Board from "./Board.svelte";
   import Lobby from "./Lobby.svelte";
@@ -36,7 +37,7 @@
   }}
 />
 
-<main class="safe flex h-dvh flex-col">
+<main class:screen-playing={inGame && !game.fatal} class="safe flex h-(--page-height) flex-col">
   {#if game.fatal}
     <div class="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
       <h2 class="tv-title text-bad">{game.fatal}</h2>
@@ -54,13 +55,13 @@
       </div>
     {/if}
 
-    <div class="min-h-0 flex-1 overflow-hidden">
+    <div class="screen-stage min-h-0 flex-1 overflow-hidden">
       {#if state.phase === "setup"}
         <Setup {game} {code} />
       {:else if state.phase === "lobby"}
         <Lobby {game} st={state} {code} />
       {:else if state.phase === "gameOver"}
-        <Over st={state} />
+        <Over {game} st={state} />
       {:else if state.current}
         <Question {game} st={state} />
       {:else if state.phase === "roundOver"}
@@ -71,11 +72,11 @@
           {/if}
         </div>
       {:else}
-        <Board st={state} />
+        <Board {game} st={state} />
       {/if}
     </div>
 
-    {#if inGame}
+    {#if inGame && !(theme.gang && state.phase === "gameOver")}
       <Scores {game} st={state} />
     {/if}
   {/if}

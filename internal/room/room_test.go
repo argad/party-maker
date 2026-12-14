@@ -146,14 +146,9 @@ func (h *harness) start() {
 	})
 }
 
-// openQuestion: ход достаётся случайному игроку, поэтому вопрос выбирают все
-// разом — примут только у того, чей ход. Заодно проверяется, что остальные
-// получают отказ.
 func (h *harness) openQuestion() {
 	h.t.Helper()
-	for _, c := range h.players {
-		h.room.Submit(c, proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
-	}
+	h.room.Submit(h.screen, proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
 	waitFor(h.t, "вопрос открыт", func() bool {
 		st := h.screenR.lastState()
 		return st != nil && st.Phase == proto.PhaseBuzzOpen
@@ -227,7 +222,7 @@ func TestSlowClientIsDropped(t *testing.T) {
 	muteID := screenR.lastState().Players[0].ID
 
 	for i := 0; i < outBuffer*4; i++ {
-		r.Submit(host, proto.Command{T: proto.CmdSetBalance, PlayerID: muteID, Value: i})
+		r.Submit(screen, proto.Command{T: proto.CmdSetBalance, PlayerID: muteID, Value: i})
 	}
 
 	// Состояние спрашивается у самой комнаты, а не у экрана: под таким

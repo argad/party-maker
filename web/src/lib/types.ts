@@ -104,6 +104,7 @@ export interface CurrentView {
   aiUnavailable?: boolean;
   disputed?: boolean;
   appealEligible?: string[];
+  passed?: string[];
   wrong?: string[];
   vote?: VoteView;
 }

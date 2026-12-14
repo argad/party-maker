@@ -29,8 +29,17 @@ func (g *game) command(p *participant, c proto.Command, now time.Time) *proto.Er
 		return g.cmdStart(p, now)
 	case proto.CmdPick:
 		return g.cmdPick(p, c, now)
-	case proto.CmdBuzz:
-		return g.cmdBuzz(p, now)
+	case proto.CmdSkip:
+		if p.role != proto.RoleScreen {
+			return errf(proto.ErrForbidden, "вопрос пропускает только экран")
+		}
+		if g.cur == nil {
+			return errf(proto.ErrWrongPhase, "нет текущего вопроса")
+		}
+		g.advance(now)
+		return nil
+	case proto.CmdBuzz, proto.CmdPass:
+		return g.cmdBuzzOrPass(p, c.T, now)
 	case proto.CmdAnswer:
 		return g.cmdAnswer(p, c, now)
 	case proto.CmdDispute:
@@ -91,13 +100,13 @@ func (g *game) cmdStart(p *participant, now time.Time) *proto.Error {
 }
 
 func (g *game) cmdPick(p *participant, c proto.Command, now time.Time) *proto.Error {
-	if p.role != proto.RolePlayer {
-		return errf(proto.ErrForbidden, "вопрос выбирает игрок")
+	if p.role != proto.RoleScreen && p.role != proto.RolePlayer {
+		return errf(proto.ErrForbidden, "вопрос открывает игрок или экран")
 	}
 	if g.phase != proto.PhasePick {
 		return errf(proto.ErrWrongPhase, "сейчас не выбор вопроса")
 	}
-	if g.turnID != p.id {
+	if p.role == proto.RolePlayer && p.id != g.turnID {
 		return errf(proto.ErrNotYourTurn, "сейчас не ваш ход")
 	}
 
@@ -120,6 +129,7 @@ func (g *game) cmdPick(p *participant, c proto.Command, now time.Time) *proto.Er
 		themeName:   theme.Name,
 		q:           theme.Questions[c.QuestionIdx],
 		rejected:    make(map[string]string),
+		passed:      make(map[string]bool),
 		wrong:       make(map[string]bool),
 	}
 
@@ -132,7 +142,7 @@ func (g *game) cmdPick(p *participant, c proto.Command, now time.Time) *proto.Er
 	return nil
 }
 
-func (g *game) cmdBuzz(p *participant, now time.Time) *proto.Error {
+func (g *game) cmdBuzzOrPass(p *participant, command string, now time.Time) *proto.Error {
 	if p.role != proto.RolePlayer {
 		return errf(proto.ErrForbidden, "кнопку жмут игроки")
 	}
@@ -141,6 +151,17 @@ func (g *game) cmdBuzz(p *participant, now time.Time) *proto.Error {
 	}
 	if g.cur.wrong[p.id] {
 		return errf(proto.ErrForbidden, "вы уже отвечали на этот вопрос")
+	}
+
+	if g.cur.passed[p.id] {
+		return errf(proto.ErrForbidden, "вы уже сказали пас")
+	}
+	if command == proto.CmdPass {
+		g.cur.passed[p.id] = true
+		if len(g.eligibleBuzzers()) == 0 {
+			g.advance(now)
+		}
+		return nil
 	}
 
 	// Первым принимается тот, чья команда первой прочитана из канала комнаты.
@@ -263,8 +284,8 @@ func (g *game) cmdJudge(p *participant, c proto.Command, now time.Time) *proto.E
 }
 
 func (g *game) cmdSetBalance(p *participant, c proto.Command) *proto.Error {
-	if p.role != proto.RoleHost {
-		return errf(proto.ErrForbidden, "баланс правит ведущий")
+	if p.role != proto.RoleScreen {
+		return errf(proto.ErrForbidden, "баланс правит экран")
 	}
 	target, ok := g.byID[c.PlayerID]
 	if !ok || target.role != proto.RolePlayer {
@@ -507,7 +528,7 @@ func (g *game) connectedPlayers() []*participant {
 func (g *game) eligibleBuzzers() []*participant {
 	var out []*participant
 	for _, p := range g.connectedPlayers() {
-		if !g.cur.wrong[p.id] {
+		if !g.cur.wrong[p.id] && !g.cur.passed[p.id] {
 			out = append(out, p)
 		}
 	}

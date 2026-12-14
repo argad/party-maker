@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { theme } from "../lib/theme.svelte";
+  import Buddy from "../ui/Buddy.svelte";
   import type { Role } from "../lib/types";
 
   let { code, onJoin }: { code: string; onJoin: (role: Role, name: string) => void } = $props();
@@ -11,7 +13,7 @@
   const ready = $derived(name.trim().length > 0);
 </script>
 
-<main class="safe flex min-h-dvh flex-col justify-center gap-8 p-6">
+<main class="join safe flex min-h-(--page-height) flex-col justify-center gap-8 p-6">
   <header class="text-center">
     <h1 class="text-3xl font-black text-gold">party maker</h1>
     <p class="text-muted">комната {code}</p>
@@ -45,7 +47,8 @@
         class:border-line={role !== "player"}
         onclick={() => (role = "player")}
       >
-        <span class="block text-2xl">🎮</span>
+        {#if theme.gang}<span class="mx-auto block w-14"><Buddy /></span>
+        {:else}<span class="block text-2xl">🎮</span>{/if}
         <span class="font-semibold">Играю</span>
       </button>
 
@@ -57,7 +60,8 @@
         class:border-line={role !== "host"}
         onclick={() => (role = "host")}
       >
-        <span class="block text-2xl">🎤</span>
+        {#if theme.gang}<span class="mx-auto block w-14"><Buddy index={1} /></span>
+        {:else}<span class="block text-2xl">🎤</span>{/if}
         <span class="font-semibold">Веду</span>
       </button>
     </div>
@@ -68,6 +72,6 @@
   </form>
 
   <p class="text-center text-sm text-muted">
-    Вопросы и медиа смотрите на телевизоре — на телефоне только управление.
+    Следите за общим экраном. На телефоне можно выбрать вопрос и нажать кнопку ответа.
   </p>
 </main>
