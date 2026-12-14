@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tint } from "../ui/Buddy.svelte";
+  import BalanceButton from "./BalanceButton.svelte";
   import type { GameEvent, State } from "../lib/types";
   import type { Game } from "../lib/game.svelte";
 
@@ -21,9 +23,11 @@
   );
 </script>
 
-<ul class="flex items-stretch justify-center gap-3 border-t border-line bg-ink-2/60 p-3">
-  {#each st.players as p (p.id)}
+<ul class="scoreboard flex items-stretch justify-center gap-3 border-t border-line bg-ink-2/60 p-3">
+  {#each st.players as p, i (p.id)}
     <li
+      style:--tint={tint(i)}
+      class:playing={p.id === (st.current?.answererId ?? st.turnPlayerId)}
       class="relative min-w-32 flex-1 rounded-2xl px-4 py-3 text-center transition"
       class:bg-gold={p.id === st.turnPlayerId}
       class:text-ink={p.id === st.turnPlayerId}
@@ -32,10 +36,11 @@
       class:ring-2={p.id === st.current?.answererId}
       class:ring-accent={p.id === st.current?.answererId}
     >
-      <p class="truncate text-sm font-semibold">{p.name}</p>
+      <p class="truncate text-sm font-semibold" title={p.name}>{p.name}</p>
       <p class="text-2xl font-black tabular-nums" class:text-bad={p.score < 0}>
         {p.score}
       </p>
+      <BalanceButton {game} player={p} index={i} mood={flash[p.id]} />
 
       {#if flash[p.id]}
         <span
@@ -48,4 +53,9 @@
       {/if}
     </li>
   {/each}
+  {#if st.current && !st.paused}
+    <li class="skip flex items-center">
+      <button class="btn-ghost" onclick={() => game.send({ t: "skip" })}>Скип</button>
+    </li>
+  {/if}
 </ul>

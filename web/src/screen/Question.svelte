@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { theme } from "../lib/theme.svelte";
+  import Buddy from "../ui/Buddy.svelte";
   import Media from "../ui/Media.svelte";
   import Timer from "../ui/Timer.svelte";
   import type { Game } from "../lib/game.svelte";
@@ -7,10 +9,13 @@
   let { game, st }: { game: Game; st: State } = $props();
 
   const cur = $derived(st.current!);
-  const revealing = $derived(st.phase === "reveal");
+  const revealing = $derived(st.phase === "reveal" || st.phase === "dispute");
   const atoms = $derived(revealing ? (cur.reveal ?? cur.scenario ?? []) : (cur.scenario ?? []));
 
   const answerer = $derived(st.players.find((p) => p.id === cur.answererId));
+  const hero = $derived(st.players.findIndex((p) => p.id === cur.answererId));
+  const mood = $derived(cur.verdict === "wrong" ? -1 : cur.verdict ? 1 : 0);
+  const length = $derived(atoms.reduce((n, a) => n + (a.text?.length ?? 0), 0));
 
   const status = $derived.by(() => {
     switch (st.phase) {
@@ -20,12 +25,13 @@
         return "Жмите кнопку!";
       case "answering":
         return `Отвечает ${answerer?.name ?? ""}`;
+      case "checking": return "Проверяем ответ…";
       case "judging":
         return `Ведущий принимает ответ ${answerer?.name ?? ""}`;
       case "dispute":
-        return `Ответ не совпал — ${answerer?.name ?? ""} может оспорить`;
+        return "Можно оспорить свой отклонённый ответ";
       case "voting":
-        return "Апелляция: согласны?";
+        return `Засчитать ответ игрока ${answerer?.name ?? ""}?`;
       case "reveal":
         // Вердикт называется прямо: одного правильного ответа на экране мало,
         // по нему не понять, засчитали попытку или нет.
@@ -40,10 +46,15 @@
   const timerLabel = $derived(st.phase === "buzzOpen" ? "до конца приёма ответов" : "");
 </script>
 
-<div class="flex h-full flex-col gap-4 p-6">
+<div class="question flex h-full flex-col gap-4 p-6" class:revealing
+  class:compact={length > 100 || atoms.length > 1} class:long={length > 250}>
+  {#if theme.gang}
+    <div class="sidekick left"><Buddy index={hero < 0 ? 0 : hero} {mood} /></div>
+    <div class="sidekick right"><Buddy index={hero === 2 ? 3 : 2} /></div>
+  {/if}
   <header class="flex items-baseline justify-between gap-6">
     <div>
-      <p class="text-lg uppercase tracking-wide text-muted">{cur.themeName}</p>
+      <p class="topic text-lg uppercase tracking-wide text-muted">{cur.themeName}</p>
       {#if cur.special}
         <p class="text-sm text-gold">
           {cur.special === "auction" ? "аукцион" : "кот в мешке"} — в этой версии играется как обычный вопрос
@@ -68,7 +79,7 @@
 
   <footer class="space-y-3">
     <p
-      class="text-center text-2xl font-bold"
+      class="phase text-center text-2xl font-bold"
       class:text-gold={st.phase === "buzzOpen"}
       class:ring-live={st.phase === "buzzOpen"}
     >
@@ -79,7 +90,7 @@
          В раскрытии он остаётся рядом с правильным — так видно, из-за чего
          не засчитали. -->
     {#if cur.answerText}
-      <p class="text-center text-3xl">
+      <p class="attempt text-center text-3xl">
         <span
           class="rounded-2xl px-5 py-2"
           class:bg-good={cur.verdict === "correct"}

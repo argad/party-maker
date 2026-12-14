@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ThemePicker from "./ui/ThemePicker.svelte";
   import Home from "./screen/Home.svelte";
   import Screen from "./screen/Screen.svelte";
   import Phone from "./phone/Phone.svelte";
@@ -29,6 +30,8 @@
     return /^[0-9A-Z]{4,10}$/.test(code) ? code : null;
   }
 </script>
+
+<ThemePicker />
 
 {#if screenCode}
   <Screen code={screenCode} />

@@ -1,8 +1,10 @@
 package room
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"github.com/argad/party-maker/internal/semantic"
 	"log/slog"
 	"math/rand"
 	"sync/atomic"
@@ -22,6 +24,7 @@ var ErrRoomClosed = errors.New("комната закрыта")
 // канала. Единственное исключение — pack: он неизменяем после загрузки,
 // поэтому HTTP-обработчик медиа читает его напрямую, не тревожа комнату.
 type Room struct {
+	results    chan checkResult
 	Code       string
 	OwnerToken string
 	MediaDir   string
@@ -46,13 +49,18 @@ type Room struct {
 }
 
 // envelope — сообщение от транспорта.
+type checkResult struct {
+	accepted bool
+	err      error
+}
+
 type envelope struct {
 	client *Client
 	cmd    proto.Command
 	detach bool
 }
 
-func newRoom(code, mediaDir string, log *slog.Logger, onClose func(*Room)) *Room {
+func newRoom(code, mediaDir string, log *slog.Logger, onClose func(*Room), model string) *Room {
 	r := &Room{
 		Code:       code,
 		OwnerToken: newToken(),
@@ -66,7 +74,22 @@ func newRoom(code, mediaDir string, log *slog.Logger, onClose func(*Room)) *Room
 		clientOf:   make(map[string]*Client),
 	}
 	r.g = newGame(code, r.OwnerToken, rand.New(rand.NewSource(time.Now().UnixNano())), time.Now())
-	go r.run()
+	ctx, cancel := context.WithCancel(context.Background())
+	if model != "" {
+		r.results = make(chan checkResult, 1)
+		r.g.beginCheck = func(q siq.Question, text string) {
+			go func() {
+				timeout, stop := context.WithTimeout(ctx, 20*time.Second)
+				defer stop()
+				accepted, err := semantic.Check(timeout, model, q, text)
+				select {
+				case r.results <- checkResult{accepted, err}:
+				case <-ctx.Done():
+				}
+			}()
+		}
+	}
+	go func() { defer cancel(); r.run() }()
 	return r
 }
 
@@ -132,7 +155,17 @@ func (r *Room) run() {
 			fire = r.timer.C
 		}
 
+		results := r.results
+		if r.g.paused || r.g.phase != proto.PhaseChecking {
+			results = nil
+		}
 		select {
+		case result := <-results:
+			if result.err != nil {
+				r.log.Warn("ИИ недоступен", "err", result.err)
+				r.g.cur.aiUnavailable = true
+			}
+			r.g.finishCheck(result.accepted, time.Now())
 		case e := <-r.mail:
 			r.handle(e, time.Now())
 		case fn := <-r.ctrl:

@@ -95,9 +95,12 @@ type CurrentView struct {
 	// Verdict — итог автоматической сверки введённого ответа с паком.
 	Verdict Verdict `json:"verdict,omitempty"`
 	// Disputed — отвечающий оспорил вердикт, идёт голосование.
-	Disputed bool `json:"disputed,omitempty"`
+	AIUnavailable bool `json:"aiUnavailable,omitempty"`
+	Disputed      bool `json:"disputed,omitempty"`
 	// Wrong — кто уже ответил неверно на этот вопрос: они кнопку не жмут.
-	Wrong []string `json:"wrong,omitempty"`
+	AppealEligible []string `json:"appealEligible,omitempty"`
+	Passed         []string `json:"passed,omitempty"`
+	Wrong          []string `json:"wrong,omitempty"`
 
 	Vote *VoteView `json:"vote,omitempty"`
 }
@@ -172,7 +175,7 @@ func (s State) Project(role Role) State {
 
 // answerVisible — можно ли показывать правильный ответ всем в этой фазе.
 func (s State) answerVisible() bool {
-	return s.Phase == PhaseReveal || s.Phase == PhaseGameOver || s.Phase == PhaseVoting
+	return s.Phase == PhaseDispute || s.Phase == PhaseReveal || s.Phase == PhaseGameOver || s.Phase == PhaseVoting
 }
 
 // textOnly оставляет только текстовые атомы: медиа на телефоны не уходит,

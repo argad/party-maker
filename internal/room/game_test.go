@@ -68,6 +68,40 @@ type fixture struct {
 	now     time.Time
 }
 
+func TestPlayersPassQuestion(t *testing.T) {
+	f := newFixture(t, 2, true)
+	f.start()
+	f.do(f.screen, proto.Command{T: proto.CmdPick})
+	pass := proto.Command{T: proto.CmdPass}
+	f.refuse(f.players[0], pass)
+	f.expire()
+	deadline := f.g.deadline
+	f.refuse(f.host, pass)
+	f.do(f.players[0], pass)
+	f.wantPhase(proto.PhaseBuzzOpen)
+	f.refuse(f.players[0], proto.Command{T: proto.CmdBuzz})
+	if f.g.deadline != deadline {
+		t.Fatal("первый пас изменил таймер")
+	}
+	f.do(f.players[1], pass)
+	f.wantPhase(proto.PhasePick)
+}
+
+func TestScreenSkipsQuestion(t *testing.T) {
+	f := newFixture(t, 1, true)
+	f.start()
+	f.do(f.screen, proto.Command{T: proto.CmdPick})
+	skip := proto.Command{T: proto.CmdSkip}
+	f.refuse(f.host, skip)
+	f.refuse(f.players[0], skip)
+	f.do(f.screen, skip)
+	f.wantPhase(proto.PhasePick)
+	if f.g.cur != nil || !f.g.deadline.IsZero() || !f.g.taken[0][0] {
+		t.Fatal("пропуск должен закрыть вопрос и остановить его таймер")
+	}
+	f.refuse(f.screen, skip)
+}
+
 func newFixture(t *testing.T, players int, hasHost bool) *fixture {
 	t.Helper()
 	return newFixtureWith(t, players, hasHost, testPack())
@@ -163,7 +197,7 @@ func (f *fixture) playQuestion(themeIdx, questionIdx int, answer string) {
 
 	// Ход держим за первым игроком, чтобы тест не зависел от жребия.
 	f.g.turnID = f.players[0].id
-	f.do(f.players[0], proto.Command{T: proto.CmdPick, ThemeIdx: themeIdx, QuestionIdx: questionIdx})
+	f.do(f.screen, proto.Command{T: proto.CmdPick, ThemeIdx: themeIdx, QuestionIdx: questionIdx})
 	if f.g.phase == proto.PhaseQuestionShown {
 		f.expire()
 	}
@@ -180,6 +214,8 @@ func (f *fixture) disputed() {
 	f.openQuestion()
 	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
 	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
+	f.wantPhase(proto.PhaseBuzzOpen)
+	f.expire()
 	f.wantPhase(proto.PhaseDispute)
 	f.do(f.players[0], proto.Command{T: proto.CmdDispute})
 	f.wantPhase(proto.PhaseVoting)
@@ -189,7 +225,7 @@ func (f *fixture) disputed() {
 func (f *fixture) openQuestion() {
 	f.t.Helper()
 	f.start()
-	f.do(f.players[0], proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
+	f.do(f.screen, proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
 	f.wantPhase(proto.PhaseQuestionShown)
 	f.expire()
 	f.wantPhase(proto.PhaseBuzzOpen)
@@ -317,14 +353,16 @@ func TestReturnedPlayerDoesNotGetTurnBack(t *testing.T) {
 
 // --- выбор вопроса ---
 
-func TestPickOnlyByTurnPlayer(t *testing.T) {
-	f := newFixture(t, 2, false)
+func TestPlayerPickRequiresTurn(t *testing.T) {
+	f := newFixture(t, 2, true)
 	f.start()
 
-	err := f.refuse(f.players[1], proto.Command{T: proto.CmdPick})
-	if err.Code != proto.ErrNotYourTurn {
-		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrNotYourTurn)
+	cmd := proto.Command{T: proto.CmdPick}
+	f.refuse(f.host, cmd)
+	if err := f.refuse(f.players[1], cmd); err.Code != proto.ErrNotYourTurn {
+		t.Fatalf("код ошибки = %s, ожидался %s", err.Code, proto.ErrNotYourTurn)
 	}
+	f.do(f.players[0], cmd)
 }
 
 func TestPickTakenCellRejected(t *testing.T) {
@@ -338,7 +376,7 @@ func TestPickTakenCellRejected(t *testing.T) {
 	f.wantPhase(proto.PhasePick)
 
 	f.g.turnID = f.players[0].id
-	err := f.refuse(f.players[0], proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
+	err := f.refuse(f.screen, proto.Command{T: proto.CmdPick, ThemeIdx: 0, QuestionIdx: 0})
 	if err.Code != proto.ErrTaken {
 		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrTaken)
 	}
@@ -483,12 +521,12 @@ func TestWrongAnswerPenalizedAndOffersDispute(t *testing.T) {
 	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
 	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "ответ a"})
 
-	f.wantPhase(proto.PhaseDispute)
+	f.wantPhase(proto.PhaseBuzzOpen)
 	if f.players[0].score != -100 {
 		t.Errorf("баланс = %d, ожидался -100", f.players[0].score)
 	}
-	if f.g.cur.verdict != proto.VerdictWrong {
-		t.Errorf("вердикт = %q, ожидался %q", f.g.cur.verdict, proto.VerdictWrong)
+	if f.g.cur.rejected[f.players[0].id] != "ответ a" {
+		t.Fatal("не сохранён отклонённый ответ")
 	}
 }
 
@@ -500,6 +538,7 @@ func TestDisputeOnlyByAnswerer(t *testing.T) {
 	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
 	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
 
+	f.expire()
 	err := f.refuse(f.players[1], proto.Command{T: proto.CmdDispute})
 	if err.Code != proto.ErrForbidden {
 		t.Errorf("код ошибки = %s, ожидался %s", err.Code, proto.ErrForbidden)
@@ -514,7 +553,9 @@ func TestDisputeWindowExpires(t *testing.T) {
 	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
 
 	f.expire()
-	f.wantPhase(proto.PhaseBuzzOpen)
+	f.wantPhase(proto.PhaseDispute)
+	f.expire()
+	f.wantPhase(proto.PhasePick)
 	if f.players[0].score != -100 {
 		t.Errorf("баланс = %d, ожидался -100", f.players[0].score)
 	}
@@ -770,13 +811,14 @@ func TestGameOverPicksWinners(t *testing.T) {
 
 // --- права ведущего ---
 
-func TestSetBalanceHostOnly(t *testing.T) {
+func TestSetBalanceScreenOnly(t *testing.T) {
 	f := newFixture(t, 2, true)
 	f.start()
 
 	f.refuse(f.players[0], proto.Command{T: proto.CmdSetBalance, PlayerID: f.players[1].id, Value: 999})
 
-	f.do(f.host, proto.Command{T: proto.CmdSetBalance, PlayerID: f.players[1].id, Value: 999})
+	f.refuse(f.host, proto.Command{T: proto.CmdSetBalance, PlayerID: f.players[1].id, Value: 999})
+	f.do(f.screen, proto.Command{T: proto.CmdSetBalance, PlayerID: f.players[1].id, Value: 999})
 	if f.players[1].score != 999 {
 		t.Errorf("баланс = %d, ожидался 999", f.players[1].score)
 	}
@@ -788,4 +830,78 @@ func TestJudgeRejectedWithoutHost(t *testing.T) {
 	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
 
 	f.refuse(f.players[1], proto.Command{T: proto.CmdJudge, Accept: true})
+}
+
+func TestSemanticCheckScoring(t *testing.T) {
+	for _, accepted := range []bool{false, true} {
+		f := newFixture(t, 2, false)
+		f.openQuestion()
+		calls := 0
+		f.g.beginCheck = func(siq.Question, string) { calls++ }
+		p := f.players[0]
+		f.do(p, proto.Command{T: proto.CmdBuzz})
+		cmd := proto.Command{T: proto.CmdAnswer, Text: "другая формулировка"}
+		f.do(p, cmd)
+		f.wantPhase(proto.PhaseChecking)
+		f.refuse(p, cmd)
+		if calls != 1 || p.score != 0 || !f.g.deadline.IsZero() {
+			t.Fatal("unexpected scoring or timer during check")
+		}
+		f.g.finishCheck(accepted, f.now)
+		if accepted {
+			f.wantPhase(proto.PhaseReveal)
+			if p.score != 100 {
+				t.Fatal(p.score)
+			}
+		} else {
+			f.wantPhase(proto.PhaseBuzzOpen)
+			f.expire()
+			f.wantPhase(proto.PhaseDispute)
+			if p.score != -100 {
+				t.Fatal(p.score)
+			}
+			f.do(p, proto.Command{T: proto.CmdDispute})
+			f.wantPhase(proto.PhaseVoting)
+		}
+	}
+}
+
+func TestFirstRejectedPlayerToDisputeAtReveal(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		f := newFixture(t, 4, hosted)
+		f.openQuestion()
+		for i, answer := range []string{"первая попытка", "вторая попытка", "", "ответ a1"} {
+			p := f.players[i]
+			f.do(p, proto.Command{T: proto.CmdBuzz})
+			if answer == "" {
+				f.expire()
+			} else if hosted {
+				f.do(f.host, proto.Command{T: proto.CmdJudge, Accept: i == 3})
+			} else {
+				f.do(p, proto.Command{T: proto.CmdAnswer, Text: answer})
+			}
+			if i < 3 {
+				f.refuse(f.players[0], proto.Command{T: proto.CmdDispute})
+			}
+		}
+		f.wantPhase(proto.PhaseDispute)
+		cur := projected(t, f, proto.RolePlayer).Current
+		if len(cur.Answers) == 0 || len(cur.AppealEligible) != 2 {
+			t.Fatalf("unexpected reveal: %+v", cur)
+		}
+		f.refuse(f.players[2], proto.Command{T: proto.CmdDispute})
+		f.refuse(f.players[3], proto.Command{T: proto.CmdDispute})
+		f.do(f.players[1], proto.Command{T: proto.CmdDispute})
+		f.refuse(f.players[0], proto.Command{T: proto.CmdDispute})
+		if f.g.cur.answererID != f.players[1].id || (!hosted && f.g.cur.answerText != "вторая попытка") {
+			t.Fatal("на голосование вынесен чужой ответ")
+		}
+		for _, i := range []int{0, 2, 3} {
+			f.do(f.players[i], proto.Command{T: proto.CmdVote, Accept: true})
+		}
+		f.wantPhase(proto.PhaseReveal)
+		if f.players[1].score != 100 || f.players[0].score != -100 || f.players[3].score != 100 {
+			t.Fatal("неверный пересчёт очков")
+		}
+	}
 }

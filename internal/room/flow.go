@@ -29,8 +29,17 @@ func (g *game) command(p *participant, c proto.Command, now time.Time) *proto.Er
 		return g.cmdStart(p, now)
 	case proto.CmdPick:
 		return g.cmdPick(p, c, now)
-	case proto.CmdBuzz:
-		return g.cmdBuzz(p, now)
+	case proto.CmdSkip:
+		if p.role != proto.RoleScreen {
+			return errf(proto.ErrForbidden, "вопрос пропускает только экран")
+		}
+		if g.cur == nil {
+			return errf(proto.ErrWrongPhase, "нет текущего вопроса")
+		}
+		g.advance(now)
+		return nil
+	case proto.CmdBuzz, proto.CmdPass:
+		return g.cmdBuzzOrPass(p, c.T, now)
 	case proto.CmdAnswer:
 		return g.cmdAnswer(p, c, now)
 	case proto.CmdDispute:
@@ -91,13 +100,13 @@ func (g *game) cmdStart(p *participant, now time.Time) *proto.Error {
 }
 
 func (g *game) cmdPick(p *participant, c proto.Command, now time.Time) *proto.Error {
-	if p.role != proto.RolePlayer {
-		return errf(proto.ErrForbidden, "вопрос выбирает игрок")
+	if p.role != proto.RoleScreen && p.role != proto.RolePlayer {
+		return errf(proto.ErrForbidden, "вопрос открывает игрок или экран")
 	}
 	if g.phase != proto.PhasePick {
 		return errf(proto.ErrWrongPhase, "сейчас не выбор вопроса")
 	}
-	if g.turnID != p.id {
+	if p.role == proto.RolePlayer && p.id != g.turnID {
 		return errf(proto.ErrNotYourTurn, "сейчас не ваш ход")
 	}
 
@@ -119,6 +128,8 @@ func (g *game) cmdPick(p *participant, c proto.Command, now time.Time) *proto.Er
 		questionIdx: c.QuestionIdx,
 		themeName:   theme.Name,
 		q:           theme.Questions[c.QuestionIdx],
+		rejected:    make(map[string]string),
+		passed:      make(map[string]bool),
 		wrong:       make(map[string]bool),
 	}
 
@@ -131,7 +142,7 @@ func (g *game) cmdPick(p *participant, c proto.Command, now time.Time) *proto.Er
 	return nil
 }
 
-func (g *game) cmdBuzz(p *participant, now time.Time) *proto.Error {
+func (g *game) cmdBuzzOrPass(p *participant, command string, now time.Time) *proto.Error {
 	if p.role != proto.RolePlayer {
 		return errf(proto.ErrForbidden, "кнопку жмут игроки")
 	}
@@ -142,10 +153,22 @@ func (g *game) cmdBuzz(p *participant, now time.Time) *proto.Error {
 		return errf(proto.ErrForbidden, "вы уже отвечали на этот вопрос")
 	}
 
+	if g.cur.passed[p.id] {
+		return errf(proto.ErrForbidden, "вы уже сказали пас")
+	}
+	if command == proto.CmdPass {
+		g.cur.passed[p.id] = true
+		if len(g.eligibleBuzzers()) == 0 {
+			g.advance(now)
+		}
+		return nil
+	}
+
 	// Первым принимается тот, чья команда первой прочитана из канала комнаты.
 	// Калибровки в MVP нет — см. docs/tech.md.
 	g.cur.answererID = p.id
 	g.cur.answerText = ""
+	g.cur.aiUnavailable = false
 	g.emit(proto.Event{Kind: proto.EventBuzzWon, PlayerID: p.id})
 
 	limit := time.Duration(g.settings.AnswerMS) * time.Millisecond
@@ -185,31 +208,35 @@ func (g *game) cmdAnswer(p *participant, c proto.Command, now time.Time) *proto.
 // окно, чтобы оспорить вердикт: формулировки в паках бывают такими, что
 // буквальное совпадение недостижимо.
 func (g *game) checkAnswer(now time.Time) {
-	if g.cur.q.Matches(g.cur.answerText) {
-		g.cur.verdict = proto.VerdictCorrect
-		g.resolveAnswer(true, now)
+	matched := g.cur.q.Matches(g.cur.answerText)
+	if !matched && g.beginCheck != nil {
+		g.phase = proto.PhaseChecking
+		g.deadline = time.Time{}
+		g.beginCheck(g.cur.q, g.cur.answerText)
 		return
 	}
+	g.finishCheck(matched, now)
+}
 
-	g.cur.verdict = proto.VerdictWrong
-	g.penalize(g.byID[g.cur.answererID])
-
-	// Окно апелляции открывается всегда, даже когда судить её некому:
-	// иначе отвечавший видит только списанные очки и не понимает, почему
-	// обещанной кнопки нет. Апелляция без судей будет отклонена, но об этом
-	// человеку скажут явно.
-	g.phase = proto.PhaseDispute
-	g.deadline = now.Add(time.Duration(g.settings.AppealMS) * time.Millisecond)
+func (g *game) finishCheck(accepted bool, now time.Time) {
+	if !accepted {
+		g.cur.rejected[g.cur.answererID] = g.cur.answerText
+	}
+	g.resolveAnswer(accepted, now)
 }
 
 func (g *game) cmdDispute(p *participant, now time.Time) *proto.Error {
 	if g.phase != proto.PhaseDispute {
 		return errf(proto.ErrWrongPhase, "сейчас нечего оспаривать")
 	}
-	if p.id != g.cur.answererID {
-		return errf(proto.ErrForbidden, "оспорить может только отвечавший")
+	answer, eligible := g.cur.rejected[p.id]
+	if p.role != proto.RolePlayer || !eligible {
+		return errf(proto.ErrForbidden, "оспорить можно только свой отклонённый ответ")
 	}
 
+	g.cur.answererID = p.id
+	g.cur.answerText = answer
+	g.cur.verdict = proto.VerdictWrong
 	g.cur.disputed = true
 	g.cur.votes = make(map[string]bool)
 
@@ -252,13 +279,13 @@ func (g *game) cmdJudge(p *participant, c proto.Command, now time.Time) *proto.E
 	if g.phase != proto.PhaseJudging {
 		return errf(proto.ErrWrongPhase, "сейчас нечего судить")
 	}
-	g.resolveAnswer(c.Accept, now)
+	g.finishCheck(c.Accept, now)
 	return nil
 }
 
 func (g *game) cmdSetBalance(p *participant, c proto.Command) *proto.Error {
-	if p.role != proto.RoleHost {
-		return errf(proto.ErrForbidden, "баланс правит ведущий")
+	if p.role != proto.RoleScreen {
+		return errf(proto.ErrForbidden, "баланс правит экран")
 	}
 	target, ok := g.byID[c.PlayerID]
 	if !ok || target.role != proto.RolePlayer {
@@ -305,6 +332,7 @@ func (g *game) openBuzz(now time.Time) {
 	g.phase = proto.PhaseBuzzOpen
 	g.cur.answererID = ""
 	g.cur.answerText = ""
+	g.cur.verdict = proto.VerdictNone
 	g.deadline = now.Add(time.Duration(g.settings.BuzzMS) * time.Millisecond)
 }
 
@@ -322,12 +350,14 @@ func (g *game) resolveAnswer(accept bool, now time.Time) {
 	}
 
 	if accept {
+		g.cur.verdict = proto.VerdictCorrect
 		g.award(answerer, g.cur.q.Price)
 		g.turnID = answerer.id
 		g.startReveal(now)
 		return
 	}
 
+	g.cur.verdict = proto.VerdictWrong
 	g.penalize(answerer)
 	g.afterWrong(now)
 }
@@ -397,6 +427,11 @@ func (g *game) tallyDispute(now time.Time) {
 }
 
 func (g *game) startReveal(now time.Time) {
+	if len(g.cur.rejected) > 0 && !g.cur.disputed {
+		g.phase = proto.PhaseDispute
+		g.deadline = now.Add(time.Duration(g.settings.AppealMS) * time.Millisecond)
+		return
+	}
 	g.phase = proto.PhaseReveal
 	g.deadline = now.Add(revealMS * time.Millisecond)
 }
@@ -493,7 +528,7 @@ func (g *game) connectedPlayers() []*participant {
 func (g *game) eligibleBuzzers() []*participant {
 	var out []*participant
 	for _, p := range g.connectedPlayers() {
-		if !g.cur.wrong[p.id] {
+		if !g.cur.wrong[p.id] && !g.cur.passed[p.id] {
 			out = append(out, p)
 		}
 	}

@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -34,6 +36,7 @@ type API struct {
 	opts Options
 	// rooms ограничивает частоту создания комнат по адресу.
 	rooms *limiter
+	lanIP string
 }
 
 func New(reg *room.Registry, opts Options, log *slog.Logger) *API {
@@ -42,6 +45,7 @@ func New(reg *room.Registry, opts Options, log *slog.Logger) *API {
 		reg:   reg,
 		log:   log,
 		opts:  opts,
+		lanIP: privateIPv4(),
 		rooms: newLimiter(roomBurst, roomRefill),
 	}
 }
@@ -105,9 +109,36 @@ func (a *API) joinURL(r *http.Request, code string) string {
 		if isSecure(r) {
 			scheme = "https"
 		}
-		base = scheme + "://" + r.Host
+		host := r.Host
+		address := url.URL{Host: host}
+		name := strings.TrimSuffix(address.Hostname(), ".")
+		if a.lanIP != "" && (strings.EqualFold(name, "localhost") || net.ParseIP(name).IsLoopback()) {
+			host = a.lanIP
+			if port := address.Port(); port != "" {
+				host = net.JoinHostPort(host, port)
+			}
+		}
+		base = scheme + "://" + host
 	}
 	return base + "/r/" + code
+}
+
+// privateIPv4 selects a LAN address for invitations opened on the same machine.
+func privateIPv4() string {
+	ifaces, _ := net.Interfaces()
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := iface.Addrs()
+		for _, addr := range addrs {
+			ip, _, err := net.ParseCIDR(addr.String())
+			if err == nil && ip.To4() != nil && ip.IsPrivate() {
+				return ip.String()
+			}
+		}
+	}
+	return ""
 }
 
 // isSecure — пришёл ли запрос по HTTPS. За обратным прокси TLS терминирует

@@ -1,20 +1,8 @@
 @import "tailwindcss";
 
-@theme {
-  --color-ink: #080c1a;
-  --color-ink-2: #0f1730;
-  --color-ink-3: #17224a;
-  --color-line: #26346b;
-  --color-gold: #f6c453;
-  --color-accent: #4f8cff;
-  --color-good: #35c98a;
-  --color-bad: #ef5a6f;
-  --color-muted: #8b98c4;
-}
-
-:root {
-  color-scheme: dark;
-}
+@import "./themes.css";
+@import "./arcade.css";
+@import "./gang.css";
 
 html,
 body {
@@ -24,7 +12,7 @@ body {
 body {
   margin: 0;
   background: var(--color-ink);
-  color: #eaf0ff;
+  color: var(--color-paper);
   font-family:
     system-ui,
     -apple-system,
@@ -38,6 +26,7 @@ body {
 
 #app {
   /* dvh, а не vh: на iOS адресная строка съезжает и vh врёт. */
+  --page-height: calc(100dvh - 44px - env(safe-area-inset-top));
   min-height: 100dvh;
 }
 
@@ -67,7 +56,6 @@ body {
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
   padding-bottom: env(safe-area-inset-bottom);
-  padding-top: env(safe-area-inset-top);
 }
 
 /* Тап-таргеты на телефоне — не меньше 44px, иначе в них не попасть.
@@ -138,10 +126,10 @@ body {
 
 @keyframes pulse-ring {
   0% {
-    box-shadow: 0 0 0 0 rgb(246 196 83 / 0.55);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-gold) 55%, transparent);
   }
   100% {
-    box-shadow: 0 0 0 28px rgb(246 196 83 / 0);
+    box-shadow: 0 0 0 28px transparent;
   }
 }
 

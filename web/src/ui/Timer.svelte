@@ -12,7 +12,7 @@
 </script>
 
 {#if remaining > 0}
-  <div class="flex items-center gap-3">
+  <div class="timer flex items-center gap-3" class:hot>
     {#if label}
       <span class="text-sm text-muted">{label}</span>
     {/if}

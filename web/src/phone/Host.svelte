@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { theme } from "../lib/theme.svelte";
+  import Buddy from "../ui/Buddy.svelte";
   import Timer from "../ui/Timer.svelte";
   import type { Game } from "../lib/game.svelte";
   import type { State } from "../lib/types";
@@ -13,16 +15,9 @@
   const questionText = $derived((cur?.scenario ?? []).map((a) => a.text).filter(Boolean).join("\n"));
   const answerer = $derived(st.players.find((p) => p.id === cur?.answererId));
 
-  let editing = $state<string | null>(null);
-  let draft = $state(0);
-
-  function applyBalance(id: string) {
-    if (Number.isFinite(draft)) game.send({ t: "setBalance", playerId: id, value: draft });
-    editing = null;
-  }
 </script>
 
-<div class="flex min-h-dvh flex-col">
+<div class="flex min-h-(--page-height) flex-col">
   <header class="flex items-center justify-between border-b border-line px-4 py-3">
     <span class="text-sm text-muted">Ведущий</span>
     <span class="text-sm text-muted">{st.round?.name ?? ""}</span>
@@ -77,41 +72,22 @@
 
     <section class="space-y-2">
       <h2 class="text-sm uppercase text-muted">Игроки</h2>
-      {#each st.players as p (p.id)}
+      {#each st.players as p, i (p.id)}
         <div class="card flex items-center gap-3 p-3">
+          {#if theme.gang}<span class="w-9 shrink-0"><Buddy index={i} /></span>{/if}
           <span class="h-2 w-2 shrink-0 rounded-full" class:bg-good={p.connected} class:bg-muted={!p.connected}></span>
           <span class="flex-1 truncate font-semibold" class:text-gold={p.id === st.turnPlayerId}>
             {p.name}
           </span>
 
-          {#if editing === p.id}
-            <input
-              class="field w-24 py-1 text-right"
-              type="number"
-              bind:value={draft}
-              onkeydown={(e) => e.key === "Enter" && applyBalance(p.id)}
-            />
-            <button class="btn-ghost px-3 py-1" onclick={() => applyBalance(p.id)}>ОК</button>
-          {:else}
-            <button
-              class="tap px-2 text-xl font-black tabular-nums"
-              class:text-bad={p.score < 0}
-              onclick={() => {
-                editing = p.id;
-                draft = p.score;
-              }}
-            >
-              {p.score}
-            </button>
-            {#if st.phase === "pick" && p.connected}
+          <span class="text-xl font-black tabular-nums">{p.score}</span>
+          {#if st.phase === "pick" && p.connected}
               <button class="btn-ghost px-3 py-1 text-sm" onclick={() => game.send({ t: "setTurn", playerId: p.id })}>
                 ход
               </button>
             {/if}
-          {/if}
         </div>
       {/each}
-      <p class="text-xs text-muted">Нажмите на баланс, чтобы поправить его вручную.</p>
     </section>
   </main>
 </div>

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { theme } from "../lib/theme.svelte";
+  import Buddy from "../ui/Buddy.svelte";
   import { uploadPack, type PackReport } from "../lib/api";
   import type { Game } from "../lib/game.svelte";
   import { defaultSettings, type Settings } from "../lib/types";
@@ -50,7 +52,7 @@
   const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
 </script>
 
-<div class="mx-auto grid max-w-5xl gap-6 p-6 lg:grid-cols-2">
+<div class="setup mx-auto grid max-w-5xl gap-6 p-6 lg:grid-cols-2">
   <section class="card space-y-5 p-6">
     <h2 class="text-xl font-bold">Настройки игры</h2>
 
@@ -126,7 +128,11 @@
         class="hidden"
         onchange={(e) => choose((e.currentTarget as HTMLInputElement).files)}
       />
-      <span class="text-4xl">📦</span>
+      {#if theme.gang}
+        <span class="w-24"><Buddy index={2} /></span>
+      {:else}
+        <span class="text-4xl">📦</span>
+      {/if}
       {#if file}
         <span class="font-semibold">{file.name}</span>
         <span class="text-sm text-muted">{mb(file.size)} МБ</span>

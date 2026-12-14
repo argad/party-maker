@@ -1,0 +1,47 @@
+@theme {
+  --color-ink: #080c1a;
+  --color-ink-2: #0f1730;
+  --color-ink-3: #17224a;
+  --color-line: #26346b;
+  --color-gold: #f6c453;
+  --color-accent: #4f8cff;
+  --color-good: #35c98a;
+  --color-bad: #ef5a6f;
+  --color-paper: #eaf0ff;
+  --color-muted: #8b98c4;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+:root[data-theme="phosphor"] {
+  --color-ink: #0c1715;
+  --color-ink-2: #14251f;
+  --color-ink-3: #213b31;
+  --color-line: #456255;
+  --color-gold: #c7fa65;
+  --color-accent: #327464;
+  --color-good: #78e1b4;
+  --color-bad: #fa8089;
+  --color-muted: #a7bdb0;
+  --color-paper: #ecf7eb;
+  --radius-xl: .375rem;
+  --radius-2xl: .5rem;
+  --radius-3xl: .625rem;
+}
+
+[data-theme="phosphor"] body {
+  background-image: linear-gradient(90deg, #90cf9b09 1px, transparent 1px),
+    linear-gradient(#90cf9b09 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+[data-theme="phosphor"] :is(.tv-title, .tv-price) {
+  font-family: ui-monospace, Consolas, monospace;
+  letter-spacing: -.045em;
+}
+
+[data-theme="phosphor"] .btn-bad {
+  color: var(--color-ink);
+}

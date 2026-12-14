@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { theme } from "../lib/theme.svelte";
+  import Buddy from "../ui/Buddy.svelte";
   import { createRoom } from "../lib/api";
   import { primeAudio } from "../lib/audio";
 
@@ -16,6 +18,7 @@
     try {
       const room = await createRoom();
       // Тем же ключом пользуется Game при role="screen".
+      sessionStorage.setItem(`pm:invite:${room.code}`, room.joinUrl);
       localStorage.setItem(`pm:screen:${room.code}`, room.ownerToken);
       onCreated(room.code);
     } catch (e) {
@@ -26,16 +29,28 @@
   }
 </script>
 
-<main class="safe flex min-h-dvh flex-col items-center justify-center gap-10 p-6 text-center">
+<main class="home safe flex min-h-(--page-height) flex-col items-center justify-center gap-10 p-6 text-center">
   <div class="space-y-3">
-    <h1 class="tv-title text-gold">party maker</h1>
+    <h1 class="tv-title text-gold">
+      {#if theme.gang}
+        <span class="star"><Buddy /></span>
+        <span class="block">party</span> maker
+        <span class="cloud"><Buddy index={1} /></span>
+      {:else}
+        party maker
+      {/if}
+    </h1>
     <p class="max-w-xl text-lg text-muted">
-      Своя игра для компании перед телевизором. Этот экран — телевизор,
-      играют с телефонов по QR-коду.
+      {#if theme.gang}
+        Вопросы на ТВ. Кнопки на телефонах.
+      {:else}
+        Своя игра для компании перед телевизором. Этот экран — телевизор,
+        играют с телефонов по QR-коду.
+      {/if}
     </p>
   </div>
 
-  <button class="btn-gold px-10 py-5 text-2xl" onclick={create} disabled={busy}>
+  <button class="start-button btn-gold px-10 py-5 text-2xl" onclick={create} disabled={busy}>
     {busy ? "Создаём…" : "Создать комнату"}
   </button>
 
@@ -44,7 +59,12 @@
   {/if}
 
   <p class="max-w-md text-sm text-muted">
-    Открывайте эту страницу на том устройстве, которое подключено к телевизору:
-    комната живёт, пока жива эта вкладка.
+    {#if theme.gang}
+      Загрузите пак .siq и пригласите до 10 игроков по QR-коду.
+      Оставьте эту вкладку открытой до конца игры.
+    {:else}
+      Открывайте эту страницу на том устройстве, которое подключено к телевизору:
+      комната живёт, пока жива эта вкладка.
+    {/if}
   </p>
 </main>

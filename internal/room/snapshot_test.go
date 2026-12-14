@@ -104,12 +104,12 @@ func TestMediaOnlyForScreen(t *testing.T) {
 
 // Пока идёт окно апелляции, ответ ещё не раскрыт: вопрос может вернуться
 // остальным, и знать правильный ответ им рано.
-func TestAnswerHiddenDuringDisputeWindow(t *testing.T) {
+func TestAnswerHiddenDuringRebuzz(t *testing.T) {
 	f := newFixture(t, 3, false)
 	f.openQuestion()
 	f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
 	f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "мимо"})
-	f.wantPhase(proto.PhaseDispute)
+	f.wantPhase(proto.PhaseBuzzOpen)
 
 	body := jsonOf(t, projected(t, f, proto.RolePlayer))
 	if strings.Contains(body, "ответ a1") {

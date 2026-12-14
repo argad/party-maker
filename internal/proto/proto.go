@@ -30,13 +30,14 @@ const (
 	PhasePick          Phase = "pick"          // ходящий выбирает вопрос
 	PhaseQuestionShown Phase = "questionShown" // вопрос на экране, кнопка ещё закрыта
 	PhaseBuzzOpen      Phase = "buzzOpen"      // можно жать кнопку
-	PhaseAnswering     Phase = "answering"     // выигравший кнопку отвечает
-	PhaseJudging       Phase = "judging"       // ведущий судит
-	PhaseDispute       Phase = "dispute"       // ответ не совпал, отвечающий может оспорить
-	PhaseVoting        Phase = "voting"        // игроки решают судьбу апелляции
-	PhaseReveal        Phase = "reveal"        // показан правильный ответ
-	PhaseRoundOver     Phase = "roundOver"     // раунд кончился
-	PhaseGameOver      Phase = "gameOver"      // игра кончилась
+	PhaseChecking      Phase = "checking"
+	PhaseAnswering     Phase = "answering" // выигравший кнопку отвечает
+	PhaseJudging       Phase = "judging"   // ведущий судит
+	PhaseDispute       Phase = "dispute"   // ответ не совпал, отвечающий может оспорить
+	PhaseVoting        Phase = "voting"    // игроки решают судьбу апелляции
+	PhaseReveal        Phase = "reveal"    // показан правильный ответ
+	PhaseRoundOver     Phase = "roundOver" // раунд кончился
+	PhaseGameOver      Phase = "gameOver"  // игра кончилась
 )
 
 // MaxPlayers — предел из docs/product.md. Ведущий и экран в него не входят.
@@ -48,6 +49,8 @@ const (
 	CmdSettings   = "settings"
 	CmdStart      = "start"
 	CmdPick       = "pick"
+	CmdSkip       = "skip"
+	CmdPass       = "pass"
 	CmdBuzz       = "buzz"
 	CmdAnswer     = "answer"
 	CmdDispute    = "dispute"
