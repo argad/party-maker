@@ -39,7 +39,7 @@
       <h2 class="tv-title">{theme.gang ? "Собираем банду" : "Кто играет"}</h2>
       {#if st.pack}
         <p class="text-muted">
-          {st.pack.name} · {st.pack.questions} вопросов
+          {st.pack.name} · {st.pack.questions} вопросов{st.pack.hasFinal ? " + финал" : ""}
         </p>
       {/if}
     </div>

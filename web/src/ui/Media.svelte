@@ -3,7 +3,11 @@
 
   // Медиа приходит только экрану, поэтому этот компонент используется
   // исключительно там. На телефонах атомы с src просто не приезжают.
-  let { atom }: { atom: AtomView } = $props();
+  let { atom, ondone, autoplay = true }: {
+    atom: AtomView;
+    ondone?: () => void;
+    autoplay?: boolean;
+  } = $props();
 </script>
 
 {#if atom.kind === "text"}
@@ -18,7 +22,10 @@
   <!-- svelte-ignore a11y_media_has_caption -->
   <video
     src={atom.src}
-    autoplay
+    {autoplay}
+    controls={!!ondone}
+    onended={ondone}
+    onerror={ondone}
     playsinline
     class="max-h-full max-w-full rounded-2xl"
   ></video>
@@ -28,6 +35,6 @@
     <div class="ring-live flex h-32 w-32 items-center justify-center rounded-full bg-gold/20">
       <span class="text-6xl">♪</span>
     </div>
-    <audio src={atom.src} autoplay controls class="w-full max-w-md"></audio>
+    <audio src={atom.src} {autoplay} controls onended={ondone} onerror={ondone} class="w-full max-w-md"></audio>
   </div>
 {/if}

@@ -3,6 +3,7 @@ package siq
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -25,7 +26,7 @@ func openTestPack(t *testing.T) *Pack {
 }
 
 // TestOpenCounts сверяет разбор с контрольными цифрами из docs/product.md.
-// Цифры даны для играбельной части пака, то есть без финального раунда.
+// Цифры даны для обычных сеток, без финального раунда.
 func TestOpenCounts(t *testing.T) {
 	pack := openTestPack(t)
 
@@ -40,14 +41,46 @@ func TestOpenCounts(t *testing.T) {
 	}
 }
 
-// TestOpenSkipsFinalRound — финальный раунд не играется в MVP, но и не должен
-// ронять импорт.
-func TestOpenSkipsFinalRound(t *testing.T) {
+func TestOptionalFinal(t *testing.T) {
+	p := parser{pack: &Pack{}}
+	p.round(xRound{Name: "Обычный", Themes: []xTheme{{
+		Name: "Тема", Questions: []xQuestion{{Atoms: []xAtom{{Text: "Вопрос"}}, Answers: []string{"Ответ"}}},
+	}}})
+	p.round(xRound{Type: "final", Themes: []xTheme{{Name: "Пустая"}}})
+	if len(p.pack.Rounds) != 1 || p.pack.Final != nil {
+		t.Fatal("пустой финал должен пропускаться")
+	}
+}
+
+func TestFinalShortAnswer(t *testing.T) {
+	q := Question{Answers: []string{"Фэн-шуй. Хозяин дома неравнодушен к фэн-шую."}}
+	if !q.MatchesBeforeExplanation("фэн-шуй") || q.MatchesBeforeExplanation("Фэн") || q.Matches("Фэн-шуй") {
+		t.Fatal("нужно точное совпадение до пояснения, только в финале")
+	}
+	for _, ref := range []string{"Dr. Who", "123.45", "И. С. Тургенев", "Ответ. Продолжение"} {
+		q.Answers = []string{ref}
+		if q.MatchesBeforeExplanation(strings.Split(ref, ".")[0]) {
+			t.Errorf("ошибочно сокращён ответ %q", ref)
+		}
+	}
+}
+
+func TestOpenFinalRound(t *testing.T) {
 	pack := openTestPack(t)
+	if pack.Final == nil || pack.Final.Name != "FINAL BOSS" || len(pack.Final.Themes) != 8 {
+		t.Fatal("не импортирован финал с восемью темами")
+	}
+	q := pack.Final.Themes[0].Questions[0]
+	if !q.MatchesBeforeExplanation("тундра") || !pack.Final.Themes[1].Questions[0].MatchesBeforeExplanation("Оранжевого") {
+		t.Fatal("не распознан ответ с пояснением")
+	}
+	if len(q.Reveal) != 1 || pack.Media[q.Reveal[0].MediaID] == nil || len(q.Answers) == 0 {
+		t.Fatal("потерян ответ или иллюстрация к нему")
+	}
 
 	for _, r := range pack.Rounds {
 		if r.Name == "FINAL BOSS" {
-			t.Fatalf("финальный раунд %q попал в пак", r.Name)
+			t.Fatalf("финальный раунд %q попал в сетку", r.Name)
 		}
 	}
 }

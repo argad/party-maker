@@ -29,6 +29,7 @@ type State struct {
 
 	Round   *RoundView   `json:"round,omitempty"`
 	Current *CurrentView `json:"current,omitempty"`
+	Final   *FinalView   `json:"final,omitempty"`
 	// NextRoundName заполняется в roundOver: на заставке между раундами
 	// экран показывает, что будет дальше, а Round всё ещё описывает
 	// доигранный раунд.
@@ -44,11 +45,32 @@ type State struct {
 }
 
 type PackInfo struct {
+	HasFinal  bool   `json:"hasFinal"`
 	Name      string `json:"name"`
 	Rounds    int    `json:"rounds"`
 	Questions int    `json:"questions"`
 	// Warnings показываются только экрану: это отчёт об импорте.
 	Warnings []string `json:"warnings,omitempty"`
+}
+
+type FinalView struct {
+	Name    string        `json:"name"`
+	Themes  []FinalTheme  `json:"themes"`
+	Players []FinalPlayer `json:"players"`
+}
+
+type FinalTheme struct {
+	Name    string `json:"name"`
+	Removed bool   `json:"removed"`
+}
+
+type FinalPlayer struct {
+	ID        string  `json:"id"`
+	BetPlaced bool    `json:"betPlaced"`
+	Answered  bool    `json:"answered"`
+	Bet       int     `json:"bet,omitempty"`
+	Answer    string  `json:"answer,omitempty"`
+	Verdict   Verdict `json:"verdict,omitempty"`
 }
 
 type PlayerView struct {
@@ -87,6 +109,8 @@ type CurrentView struct {
 	Scenario []AtomView `json:"scenario,omitempty"`
 	Reveal   []AtomView `json:"reveal,omitempty"`
 	Answers  []string   `json:"answers,omitempty"`
+	// PlaybackID есть только у экрана, пока сервер ждёт окончания воспроизведения.
+	PlaybackID int `json:"playbackId,omitempty"`
 
 	// AnswererID — кто выиграл кнопку и отвечает.
 	AnswererID string `json:"answererId,omitempty"`
@@ -110,6 +134,7 @@ type Verdict string
 
 const (
 	VerdictNone    Verdict = ""
+	VerdictHalf    Verdict = "half"
 	VerdictCorrect Verdict = "correct"
 	VerdictWrong   Verdict = "wrong"
 )
@@ -139,6 +164,22 @@ type AtomView struct {
 // он смотрит на общий экран. Игрок — только текст вопроса, а правильный
 // ответ лишь после раскрытия.
 func (s State) Project(role Role) State {
+	return s.ProjectFor(role, "")
+}
+
+// ProjectFor открывает ещё не объявленные ставки и ответы только их автору.
+func (s State) ProjectFor(role Role, id string) State {
+	if s.Final != nil {
+		f := *s.Final
+		f.Players = append([]FinalPlayer(nil), f.Players...)
+		for i, p := range f.Players {
+			if p.Verdict == VerdictNone && !(role == RolePlayer && p.ID == id) {
+				f.Players[i].Bet = 0
+				f.Players[i].Answer = ""
+			}
+		}
+		s.Final = &f
+	}
 	if role != RoleScreen && s.Pack != nil {
 		pack := *s.Pack
 		pack.Warnings = nil
@@ -147,12 +188,16 @@ func (s State) Project(role Role) State {
 
 	if s.Current != nil {
 		cur := *s.Current
+		if s.Final != nil && !s.answerVisible() && !(s.Phase == PhaseFinalJudge && role == RoleHost) {
+			cur.AnswerText = ""
+		}
 
 		// Медиа уходит только на экран: телефоны его не показывают, а значит
 		// и ссылки им не нужны.
 		if role != RoleScreen {
 			cur.Scenario = textOnly(cur.Scenario)
 			cur.Reveal = textOnly(cur.Reveal)
+			cur.PlaybackID = 0
 		}
 
 		// Пока ответ не раскрыт, он не покидает сервер — кроме телефона

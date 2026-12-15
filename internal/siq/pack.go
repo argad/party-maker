@@ -8,7 +8,11 @@
 // в архиве percent-encoded, а ссылки в XML — нет.
 package siq
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // AtomKind — вид содержимого атома сценария.
 type AtomKind string
@@ -36,6 +40,7 @@ const (
 type Pack struct {
 	Name   string
 	Rounds []Round
+	Final  *Round // Отдельно от сеток и их статистики. nil, если финала нет.
 
 	// Media — все медиафайлы, на которые ссылается пак, по ID.
 	// Файлы уже распакованы в MediaDir под именами вида "m12.jpg".
@@ -73,26 +78,83 @@ type Question struct {
 	Answers []string
 }
 
-// Matches — засчитывается ли введённый ответ.
-//
-// Точное совпадение без учёта регистра с любым из правильных ответов.
-// Пробелы по краям не в счёт: их приносит и разбор пака, и экранная
-// клавиатура телефона, к самому ответу они отношения не имеют.
-//
-// Живёт здесь, а не в игровой логике, потому что список принимаемых ответов
-// формирует именно разбор пака: у вопросов с вариантами к букве добавляется
-// текст правильного варианта.
+type Credit int
+
+const (
+	NoCredit Credit = iota
+	HalfCredit
+	FullCredit
+)
+
+// Matches проверяет полный ответ по всем допустимым вариантам.
 func (q Question) Matches(text string) bool {
 	got := strings.TrimSpace(text)
-	if got == "" {
-		return false
-	}
-	for _, want := range q.Answers {
-		if strings.EqualFold(strings.TrimSpace(want), got) {
+	for _, ref := range q.Answers {
+		if got != "" && strings.EqualFold(got, strings.TrimSpace(ref)) {
 			return true
 		}
 	}
 	return false
+}
+
+// MatchesBeforeExplanation учитывает запись «Тундра. Саб-Зиро владеет…»
+// из финала test.siq. В некоторых темах пробел после точки отсутствует.
+// Не отрезаем инициалы, десятичные дроби и части названий вроде «Dr. Who».
+func (q Question) MatchesBeforeExplanation(text string) bool {
+	for _, ref := range q.Answers {
+		short, rest, ok := strings.Cut(ref, ".")
+		if !ok || utf8.RuneCountInString(short) < 3 || !strings.EqualFold(text, short) {
+			continue
+		}
+		rest = strings.TrimSpace(rest)
+		first, _ := utf8.DecodeRuneInString(rest)
+		if unicode.IsUpper(first) && len(strings.Fields(rest)) >= 4 {
+			return true
+		}
+	}
+	return false
+}
+
+type MusicPair struct {
+	Artist string `json:"artist"`
+	Title  string `json:"title"`
+}
+
+// MusicPairs распознаёт пары в аудиовопросах без дополнительных указаний.
+func (q Question) MusicPairs() []MusicPair {
+	if len(q.Scenario) != 1 || q.Scenario[0].Kind != AtomAudio {
+		return nil
+	}
+	var pairs []MusicPair
+	for _, ref := range q.Answers {
+		for _, sep := range []string{" - ", " – ", " — ", "- ", " -", "—", "–", "-"} {
+			if sep == "-" && strings.Count(ref, sep) != 1 {
+				continue
+			}
+			a, t, ok := strings.Cut(ref, sep)
+			a, t = strings.TrimSpace(a), strings.TrimSpace(t)
+			if ok && a != "" && t != "" {
+				pairs = append(pairs, MusicPair{a, t})
+				break
+			}
+		}
+	}
+	return pairs
+}
+
+func (q Question) ExactCredit(answer string, allowHalf bool) Credit {
+	if q.Matches(answer) {
+		return FullCredit
+	}
+	if allowHalf {
+		got := strings.TrimSpace(answer)
+		for _, pair := range q.MusicPairs() {
+			if strings.EqualFold(got, pair.Artist) || strings.EqualFold(got, pair.Title) {
+				return HalfCredit
+			}
+		}
+	}
+	return NoCredit
 }
 
 // Atom — единица содержимого вопроса: либо текст, либо ссылка на медиа.

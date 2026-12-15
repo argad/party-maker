@@ -25,19 +25,23 @@ func (r Role) Valid() bool {
 type Phase string
 
 const (
-	PhaseSetup         Phase = "setup"         // экран настраивает игру и грузит пак
-	PhaseLobby         Phase = "lobby"         // показан QR, игроки заходят
-	PhasePick          Phase = "pick"          // ходящий выбирает вопрос
-	PhaseQuestionShown Phase = "questionShown" // вопрос на экране, кнопка ещё закрыта
-	PhaseBuzzOpen      Phase = "buzzOpen"      // можно жать кнопку
-	PhaseChecking      Phase = "checking"
-	PhaseAnswering     Phase = "answering" // выигравший кнопку отвечает
-	PhaseJudging       Phase = "judging"   // ведущий судит
-	PhaseDispute       Phase = "dispute"   // ответ не совпал, отвечающий может оспорить
-	PhaseVoting        Phase = "voting"    // игроки решают судьбу апелляции
-	PhaseReveal        Phase = "reveal"    // показан правильный ответ
-	PhaseRoundOver     Phase = "roundOver" // раунд кончился
-	PhaseGameOver      Phase = "gameOver"  // игра кончилась
+	PhaseSetup          Phase = "setup"         // экран настраивает игру и грузит пак
+	PhaseLobby          Phase = "lobby"         // показан QR, игроки заходят
+	PhasePick           Phase = "pick"          // ходящий выбирает вопрос
+	PhaseQuestionShown  Phase = "questionShown" // вопрос на экране, кнопка ещё закрыта
+	PhaseBuzzOpen       Phase = "buzzOpen"      // можно жать кнопку
+	PhaseChecking       Phase = "checking"
+	PhaseAnswering      Phase = "answering" // выигравший кнопку отвечает
+	PhaseJudging        Phase = "judging"   // ведущий судит
+	PhaseDispute        Phase = "dispute"   // ответ не совпал, отвечающий может оспорить
+	PhaseVoting         Phase = "voting"    // игроки решают судьбу апелляции
+	PhaseReveal         Phase = "reveal"    // показан правильный ответ
+	PhaseRoundOver      Phase = "roundOver" // раунд кончился
+	PhaseFinalEliminate Phase = "finalEliminate"
+	PhaseFinalBet       Phase = "finalBet"
+	PhaseFinalAnswer    Phase = "finalAnswer"
+	PhaseFinalJudge     Phase = "finalJudge"
+	PhaseGameOver       Phase = "gameOver" // игра кончилась
 )
 
 // MaxPlayers — предел из docs/product.md. Ведущий и экран в него не входят.
@@ -49,7 +53,10 @@ const (
 	CmdSettings   = "settings"
 	CmdStart      = "start"
 	CmdPick       = "pick"
+	CmdEliminate  = "eliminate"
+	CmdBet        = "bet"
 	CmdSkip       = "skip"
+	CmdMediaDone  = "mediaDone"
 	CmdPass       = "pass"
 	CmdBuzz       = "buzz"
 	CmdAnswer     = "answer"
@@ -76,9 +83,12 @@ type Command struct {
 	// settings
 	Settings *Settings `json:"settings,omitempty"`
 
-	// pick
+	// pick, eliminate (только ThemeIdx)
 	ThemeIdx    int `json:"themeIdx,omitempty"`
 	QuestionIdx int `json:"questionIdx,omitempty"`
+
+	// mediaDone
+	PlaybackID int `json:"playbackId,omitempty"`
 
 	// buzz: клиентская метка времени. В MVP игнорируется — калибровки нет,
 	// поле заведено сразу, чтобы включение калибровки не меняло протокол.
@@ -90,7 +100,7 @@ type Command struct {
 	// vote (согласен с апелляцией), judge
 	Accept bool `json:"accept,omitempty"`
 
-	// setBalance, setTurn
+	// setBalance, setTurn, judge в финале (PlayerID), bet (Value)
 	PlayerID string `json:"playerId,omitempty"`
 	Value    int    `json:"value,omitempty"`
 }
@@ -115,9 +125,7 @@ type ServerMsg struct {
 
 // Welcome отправляется одному клиенту сразу после join.
 //
-// Всё, что зависит от конкретного клиента, живёт здесь, а не в State:
-// благодаря этому снапшот зависит только от роли и сериализуется трижды,
-// а не по разу на каждого подключённого.
+// Токен не включается в рассылку State.
 type Welcome struct {
 	PlayerID string `json:"playerId"`
 	Role     Role   `json:"role"`
@@ -152,6 +160,8 @@ const (
 type Settings struct {
 	// ReadMS — сколько вопрос висит до открытия кнопки (ведущий читает вслух).
 	ReadMS int `json:"readMs"`
+	// MusicReadMS задаёт задержку для вопросов с аудио. nil — до конца трека.
+	MusicReadMS *int `json:"musicReadMs,omitempty"`
 	// BuzzMS — сколько кнопка остаётся открытой.
 	BuzzMS int `json:"buzzMs"`
 	// AnswerMS — сколько даётся на ответ выигравшему кнопку.
@@ -161,7 +171,8 @@ type Settings struct {
 	// VoteMS — сколько идёт голосование по апелляции.
 	VoteMS int `json:"voteMs"`
 
-	HasHost bool `json:"hasHost"`
+	MusicHalfCredit bool `json:"musicHalfCredit"`
+	HasHost         bool `json:"hasHost"`
 	// FirstTurn: "host" — первый ход назначает ведущий, "random" — жребий.
 	FirstTurn string `json:"firstTurn"`
 
@@ -193,6 +204,10 @@ func DefaultSettings() Settings {
 // из браузера, доверять им нельзя: нулевой таймер запер бы игру навсегда.
 func (s Settings) Normalize() Settings {
 	s.ReadMS = clamp(s.ReadMS, 0, 120_000)
+	if s.MusicReadMS != nil {
+		ms := clamp(*s.MusicReadMS, 0, 120_000)
+		s.MusicReadMS = &ms
+	}
 	s.BuzzMS = clamp(s.BuzzMS, 1000, 120_000)
 	s.AnswerMS = clamp(s.AnswerMS, 1000, 300_000)
 	s.AppealMS = clamp(s.AppealMS, 1000, 120_000)

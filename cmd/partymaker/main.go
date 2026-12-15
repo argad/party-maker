@@ -21,6 +21,7 @@ import (
 	"github.com/argad/party-maker/internal/httpapi"
 	"github.com/argad/party-maker/internal/proto"
 	"github.com/argad/party-maker/internal/room"
+	"github.com/argad/party-maker/internal/semantic"
 	"github.com/argad/party-maker/internal/web"
 )
 
@@ -32,7 +33,8 @@ func main() {
 	maxRooms := flag.Int("max-rooms", int(envInt("PM_MAX_ROOMS", 200)), "сколько комнат держать одновременно; 0 — без предела")
 	trustProxy := flag.Bool("trust-proxy", os.Getenv("PM_TRUST_PROXY") != "", "верить X-Forwarded-For; включать только за своим прокси")
 	debug := flag.Bool("debug", os.Getenv("PM_DEBUG") != "", "подробные логи")
-	model := flag.String("ai-model", os.Getenv("PM_AI_MODEL"), "модель локального Ollama для проверки ответов")
+	provider := flag.String("ai-provider", envOr("PM_AI_PROVIDER", "ollama"), "провайдер проверки ответов (ollama или openrouter)")
+	model := flag.String("ai-model", os.Getenv("PM_AI_MODEL"), "модель для проверки ответов (пусто — проверка отключена)")
 	flag.Parse()
 
 	level := slog.LevelInfo
@@ -42,6 +44,7 @@ func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
 	cfg := config{
+		provider: *provider,
 		model:    *model,
 		addr:     *addr,
 		dataDir:  *dataDir,
@@ -60,6 +63,7 @@ func main() {
 }
 
 type config struct {
+	provider string
 	model    string
 	addr     string
 	dataDir  string
@@ -68,6 +72,13 @@ type config struct {
 }
 
 func run(cfg config, log *slog.Logger) error {
+	checker, err := semantic.New(cfg.provider, cfg.model, os.Getenv("OPENROUTER_API_KEY"))
+	if err != nil {
+		return err
+	}
+	if checker != nil {
+		log.Info("включена проверка ответов", "provider", cfg.provider, "model", cfg.model)
+	}
 	if err := os.MkdirAll(cfg.dataDir, 0o755); err != nil {
 		return err
 	}
@@ -76,7 +87,7 @@ func run(cfg config, log *slog.Logger) error {
 	room.CleanStale(cfg.dataDir, log)
 
 	reg := room.NewRegistry(cfg.dataDir, cfg.maxRooms, log)
-	reg.Model = cfg.model
+	reg.Checker = checker
 	api := httpapi.New(reg, cfg.api, log)
 
 	mux := api.Routes()

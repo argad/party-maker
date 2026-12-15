@@ -15,16 +15,23 @@ export type Phase =
   | "voting"
   | "reveal"
   | "roundOver"
+  | "finalEliminate"
+  | "finalBet"
+  | "finalAnswer"
+  | "finalJudge"
   | "gameOver";
 
 export interface Settings {
   readMs: number;
+  /** Без заданного времени кнопка открывается в конце трека. */
+  musicReadMs?: number;
   buzzMs: number;
   answerMs: number;
   /** Сколько есть у отвечавшего, чтобы решиться оспорить вердикт. */
   appealMs: number;
   /** Сколько идёт голосование по апелляции. */
   voteMs: number;
+  musicHalfCredit: boolean;
   hasHost: boolean;
   firstTurn: "host" | "random";
   calibration: boolean;
@@ -36,12 +43,14 @@ export const defaultSettings = (): Settings => ({
   answerMs: 30000,
   appealMs: 10000,
   voteMs: 10000,
+  musicHalfCredit: false,
   hasHost: false,
   firstTurn: "random",
   calibration: false,
 });
 
 export interface PackInfo {
+  hasFinal: boolean;
   name: string;
   rounds: number;
   questions: number;
@@ -79,7 +88,7 @@ export interface AtomView {
 }
 
 /** Итог автоматической сверки введённого ответа с паком. */
-export type Verdict = "" | "correct" | "wrong";
+export type Verdict = "" | "half" | "correct" | "wrong";
 
 export interface VoteView {
   /** Сколько согласилось с апелляцией. */
@@ -96,6 +105,7 @@ export interface CurrentView {
   special?: string;
   scenario?: AtomView[];
   reveal?: AtomView[];
+  playbackId?: number;
   answers?: string[];
   answererId?: string;
   answerText?: string;
@@ -109,7 +119,21 @@ export interface CurrentView {
   vote?: VoteView;
 }
 
+export interface FinalView {
+  name: string;
+  themes: { name: string; removed: boolean }[];
+  players: {
+    id: string;
+    betPlaced: boolean;
+    answered: boolean;
+    bet?: number;
+    answer?: string;
+    verdict?: Verdict;
+  }[];
+}
+
 export interface State {
+  final?: FinalView;
   room: string;
   phase: Phase;
   paused: boolean;
@@ -173,6 +197,7 @@ export interface Command {
   settings?: Settings;
   themeIdx?: number;
   questionIdx?: number;
+  playbackId?: number;
   clientTs?: number;
   text?: string;
   accept?: boolean;

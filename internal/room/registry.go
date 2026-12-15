@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/argad/party-maker/internal/semantic"
 )
 
 // Registry — реестр живых комнат.
@@ -17,8 +19,8 @@ import (
 // и комнаты снаружи не убивает: комната закрывает себя сама и сама
 // снимается отсюда.
 type Registry struct {
-	// Model is configured before the registry starts serving rooms.
-	Model   string
+	// Checker is configured before the registry starts serving rooms.
+	Checker *semantic.Checker
 	log     *slog.Logger
 	baseDir string
 	// maxRooms — потолок на весь сервер. Каждая комната держит горутину
@@ -64,7 +66,7 @@ func (reg *Registry) Create() (*Room, error) {
 		return nil, fmt.Errorf("создать папку комнаты: %w", err)
 	}
 
-	r := newRoom(code, dir, reg.log, reg.forget, reg.Model)
+	r := newRoom(code, dir, reg.log, reg.forget, reg.Checker)
 	reg.rooms[code] = r
 	reg.log.Info("комната создана", "room", code)
 	return r, nil

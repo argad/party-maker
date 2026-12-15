@@ -84,7 +84,66 @@ func TestPlayersPassQuestion(t *testing.T) {
 		t.Fatal("первый пас изменил таймер")
 	}
 	f.do(f.players[1], pass)
+	f.wantPhase(proto.PhaseReveal)
+	if cur := projected(t, f, proto.RolePlayer).Current; len(cur.Answers) == 0 || cur.Answers[0] != "ответ a1" {
+		t.Fatal("после общего паса игроки должны увидеть правильный ответ")
+	}
+	f.expire()
 	f.wantPhase(proto.PhasePick)
+}
+
+func TestMusicQuestionAndAnswerAfterAllPass(t *testing.T) {
+	for _, kind := range []siq.AtomKind{siq.AtomAudio, siq.AtomVideo} {
+		t.Run(string(kind), func(t *testing.T) {
+			pack := testPack()
+			q := &pack.Rounds[0].Themes[0].Questions[0]
+			q.Scenario = append(q.Scenario, siq.Atom{Kind: siq.AtomAudio, MediaID: "m2"})
+			q.Reveal = []siq.Atom{{Kind: kind, MediaID: "m3"}}
+			f := newFixtureWith(t, 2, false, pack)
+			f.g.settings.ReadMS = 0
+			f.start()
+			f.do(f.screen, proto.Command{T: proto.CmdPick})
+			f.advance(3 * time.Minute)
+			f.wantPhase(proto.PhaseQuestionShown)
+			if !f.g.deadline.IsZero() || projected(t, f, proto.RolePlayer).Current.PlaybackID != 0 {
+				t.Fatal("при прослушивании таймер выключен, номер записи доступен только экрану")
+			}
+			track := proto.Command{T: proto.CmdMediaDone, PlaybackID: projected(t, f, proto.RoleScreen).Current.PlaybackID}
+			f.refuse(f.players[0], proto.Command{T: proto.CmdBuzz})
+			f.refuse(f.players[1], proto.Command{T: proto.CmdPass})
+			f.refuse(f.players[0], track)
+			f.do(f.screen, track)
+			f.wantPhase(proto.PhaseBuzzOpen)
+			if f.g.remainingMS(f.now) != f.g.settings.BuzzMS {
+				t.Fatal("после трека игрокам нужно полное время на кнопку")
+			}
+			for _, p := range f.players {
+				f.do(p, proto.Command{T: proto.CmdPass})
+			}
+			f.wantPhase(proto.PhaseReveal)
+			f.expire()
+			f.wantPhase(proto.PhaseReveal)
+			f.refuse(f.screen, track)
+			f.do(f.screen, proto.Command{T: proto.CmdMediaDone, PlaybackID: f.g.cur.playbackID})
+			f.wantPhase(proto.PhasePick)
+		})
+	}
+}
+
+func TestMusicReadTimerOverride(t *testing.T) {
+	pack := testPack()
+	pack.Rounds[0].Themes[0].Questions[0].Scenario = []siq.Atom{{Kind: siq.AtomAudio, MediaID: "m2"}}
+	f := newFixtureWith(t, 1, true, pack)
+	ms := 15000
+	f.g.settings.MusicReadMS = &ms
+	f.start()
+	f.do(f.screen, proto.Command{T: proto.CmdPick})
+	f.wantPhase(proto.PhaseQuestionShown)
+	if f.g.remainingMS(f.now) != ms || f.g.cur.playbackID != 0 {
+		t.Fatal("явная настройка времени для музыки должна включать таймер")
+	}
+	f.expire()
+	f.wantPhase(proto.PhaseBuzzOpen)
 }
 
 func TestScreenSkipsQuestion(t *testing.T) {
@@ -397,6 +456,80 @@ func TestSecondBuzzRejected(t *testing.T) {
 	}
 	if f.g.cur.answererID != f.players[0].id {
 		t.Errorf("отвечает %q, ожидался %q", f.g.cur.answererID, f.players[0].id)
+	}
+}
+
+func TestRevealWaitsForScreenPlayback(t *testing.T) {
+	for _, kind := range []siq.AtomKind{siq.AtomAudio, siq.AtomVideo} {
+		t.Run(string(kind), func(t *testing.T) {
+			f := newFixture(t, 1, false)
+			f.openQuestion()
+			f.g.cur.q.Reveal = append(f.g.cur.q.Reveal, siq.Atom{Kind: kind, MediaID: "m2"})
+			if kind == siq.AtomAudio {
+				f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+				f.do(f.players[0], proto.Command{T: proto.CmdAnswer, Text: "ответ a1"})
+			} else {
+				f.expire() // никто не нажал кнопку
+			}
+			f.wantPhase(proto.PhaseReveal)
+			id := projected(t, f, proto.RoleScreen).Current.PlaybackID
+			if id == 0 || projected(t, f, proto.RolePlayer).Current.PlaybackID != 0 {
+				t.Fatal("идентификатор воспроизведения нужен только экрану")
+			}
+			done := proto.Command{T: proto.CmdMediaDone, PlaybackID: id}
+			f.expire()
+			f.advance(2 * time.Minute)
+			f.wantPhase(proto.PhaseReveal)
+			f.refuse(f.players[0], done)
+			f.g.disconnect(f.screen, f.now)
+			f.refuse(f.screen, done)
+			f.mustJoin(f.screen.token, "", proto.RoleScreen)
+			f.do(f.screen, done)
+			f.wantPhase(proto.PhasePick)
+			f.refuse(f.screen, done)
+		})
+	}
+}
+
+func TestShortAnswerMediaKeepsRevealTimer(t *testing.T) {
+	f := newFixture(t, 1, false)
+	f.openQuestion()
+	f.g.cur.q.Reveal = []siq.Atom{{Kind: siq.AtomVideo, MediaID: "m2"}}
+	f.expire()
+	f.advance(time.Second)
+	f.do(f.screen, proto.Command{T: proto.CmdMediaDone, PlaybackID: f.g.cur.playbackID})
+	f.wantPhase(proto.PhaseReveal)
+	if f.g.remainingMS(f.now) != revealMS-1000 {
+		t.Fatal("короткий ролик изменил время показа ответа")
+	}
+	f.expire()
+	f.wantPhase(proto.PhasePick)
+}
+
+func TestAnswerMediaOutlivesAppealWindow(t *testing.T) {
+	for _, vote := range []bool{false, true} {
+		f := newFixture(t, 2, true)
+		f.openQuestion()
+		f.g.cur.q.Reveal = []siq.Atom{{Kind: siq.AtomAudio, MediaID: "m2"}}
+		f.do(f.players[0], proto.Command{T: proto.CmdBuzz})
+		f.do(f.host, proto.Command{T: proto.CmdJudge})
+		f.expire()
+		f.wantPhase(proto.PhaseDispute)
+		done := proto.Command{T: proto.CmdMediaDone, PlaybackID: f.g.cur.playbackID}
+		if vote {
+			f.do(f.players[0], proto.Command{T: proto.CmdDispute})
+			f.do(f.screen, done)
+			f.wantPhase(proto.PhaseVoting)
+			f.do(f.players[1], proto.Command{T: proto.CmdVote, Accept: true})
+			f.wantPhase(proto.PhaseReveal)
+			f.expire()
+		} else {
+			f.expire()
+			f.wantPhase(proto.PhaseReveal)
+			f.refuse(f.players[0], proto.Command{T: proto.CmdDispute})
+			f.do(f.screen, done)
+		}
+		f.wantPhase(proto.PhasePick)
 	}
 }
 
@@ -833,11 +966,11 @@ func TestJudgeRejectedWithoutHost(t *testing.T) {
 }
 
 func TestSemanticCheckScoring(t *testing.T) {
-	for _, accepted := range []bool{false, true} {
+	for _, accepted := range []siq.Credit{siq.NoCredit, siq.HalfCredit, siq.FullCredit} {
 		f := newFixture(t, 2, false)
 		f.openQuestion()
 		calls := 0
-		f.g.beginCheck = func(siq.Question, string) { calls++ }
+		f.g.beginCheck = func(siq.Question, string, bool) { calls++ }
 		p := f.players[0]
 		f.do(p, proto.Command{T: proto.CmdBuzz})
 		cmd := proto.Command{T: proto.CmdAnswer, Text: "другая формулировка"}
@@ -848,9 +981,13 @@ func TestSemanticCheckScoring(t *testing.T) {
 			t.Fatal("unexpected scoring or timer during check")
 		}
 		f.g.finishCheck(accepted, f.now)
-		if accepted {
+		if accepted != siq.NoCredit {
 			f.wantPhase(proto.PhaseReveal)
-			if p.score != 100 {
+			want := 100
+			if accepted == siq.HalfCredit {
+				want = 50
+			}
+			if p.score != want {
 				t.Fatal(p.score)
 			}
 		} else {

@@ -27,6 +27,7 @@ func (g *game) snapshot(now time.Time) proto.State {
 	if g.pack != nil {
 		st.Pack = &proto.PackInfo{
 			Name:      g.pack.Name,
+			HasFinal:  g.pack.Final != nil,
 			Rounds:    len(g.pack.Rounds),
 			Questions: g.pack.QuestionCount(),
 			Warnings:  g.pack.Warnings,
@@ -42,14 +43,24 @@ func (g *game) snapshot(now time.Time) proto.State {
 		st.Host = &h
 	}
 
-	if g.pack != nil && g.phase != proto.PhaseSetup && g.phase != proto.PhaseLobby {
+	if g.final != nil {
+		st.Final = &proto.FinalView{
+			Name:    g.pack.Final.Name,
+			Themes:  append([]proto.FinalTheme(nil), g.final.themes...),
+			Players: append([]proto.FinalPlayer(nil), g.final.players...),
+		}
+	} else if g.pack != nil && g.phase != proto.PhaseSetup && g.phase != proto.PhaseLobby {
 		st.Round = g.roundView()
 	}
 	if g.cur != nil {
 		st.Current = g.currentView()
 	}
-	if g.phase == proto.PhaseRoundOver && g.roundIdx+1 < len(g.pack.Rounds) {
-		st.NextRoundName = g.pack.Rounds[g.roundIdx+1].Name
+	if g.phase == proto.PhaseRoundOver {
+		if g.roundIdx+1 < len(g.pack.Rounds) {
+			st.NextRoundName = g.pack.Rounds[g.roundIdx+1].Name
+		} else if g.pack.Final != nil {
+			st.NextRoundName = g.pack.Final.Name
+		}
 	}
 	if g.phase == proto.PhaseGameOver {
 		st.WinnerIDs = g.winners()
@@ -113,6 +124,7 @@ func (g *game) currentView() *proto.CurrentView {
 		Special:       string(g.cur.q.Special),
 		Scenario:      g.atoms(g.cur.q.Scenario),
 		Reveal:        g.atoms(g.cur.q.Reveal),
+		PlaybackID:    g.cur.playbackID,
 		Answers:       g.cur.q.Answers,
 		AnswererID:    g.cur.answererID,
 		AnswerText:    g.cur.answerText,

@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { Game } from "../lib/game.svelte";
   import Host from "./Host.svelte";
+  import Final from "./Final.svelte";
   import Player from "./Player.svelte";
   import type { Role } from "../lib/types";
 
@@ -50,7 +51,9 @@
       </div>
     {/if}
 
-    {#if game.self?.role === "host"}
+    {#if state.final && state.phase !== "gameOver"}
+      <Final {game} st={state} final={state.final} />
+    {:else if game.self?.role === "host"}
       <Host {game} st={state} />
     {:else}
       <Player {game} st={state} me={game.self?.playerId ?? ""} />

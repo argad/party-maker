@@ -61,6 +61,13 @@
       <input type="checkbox" class="h-6 w-6 accent-[var(--color-accent)]" bind:checked={s.hasHost} />
     </label>
 
+    {#if !s.hasHost}
+      <label class="flex items-center justify-between gap-4">
+        <span>Засчитывать половину очков за только название песни или только за автора</span>
+        <input type="checkbox" class="h-6 w-6 accent-[var(--color-accent)]" bind:checked={s.musicHalfCredit} />
+      </label>
+    {/if}
+
     <label class="flex items-center justify-between gap-4">
       <span>Первый ход</span>
       <select class="field w-48" bind:value={s.firstTurn} disabled={!s.hasHost}>
@@ -89,9 +96,19 @@
       </label>
     {/each}
 
+    <label class="flex items-center justify-between gap-4">
+      <span>Музыкальный вопрос до открытия кнопки</span>
+      <select class="field w-48" bind:value={s.musicReadMs}>
+        <option value={undefined}>До конца трека</option>
+        {#each [0, 5, 10, 15, 20, 30, 45, 60, 90, 120] as seconds}
+          <option value={seconds * 1000}>{seconds} с</option>
+        {/each}
+      </select>
+    </label>
+
     <p class="text-sm text-muted">
-      Кнопка открывается через «чтение вопроса» после его показа. Ноль —
-      сразу, для игры без ведущего.
+      Время чтения отсчитывается с показа вопроса. При нуле нажимать можно сразу.
+      Для вопросов с аудио действует отдельная настройка.
     </p>
     <p class="text-sm text-muted">
       «Апелляция» — сколько есть у ответившего, чтобы нажать «Оспорить»,
@@ -161,7 +178,7 @@
       <div class="space-y-1 rounded-xl bg-good/10 p-4">
         <p class="font-semibold">{report.name}</p>
         <p class="text-sm text-muted">
-          {report.rounds} раунда · {report.themes} тем · {report.questions} вопросов · {report.media} файлов
+          {report.rounds} раунда · {report.themes} тем · {report.questions} вопросов{report.hasFinal ? " + финал" : ""} · {report.media} файлов
         </p>
         {#if report.warnings?.length}
           <details class="pt-2 text-sm text-muted">

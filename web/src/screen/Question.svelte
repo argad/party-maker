@@ -1,7 +1,7 @@
 <script lang="ts">
   import { theme } from "../lib/theme.svelte";
   import Buddy from "../ui/Buddy.svelte";
-  import Media from "../ui/Media.svelte";
+  import MediaGroup from "./MediaGroup.svelte";
   import Timer from "../ui/Timer.svelte";
   import type { Game } from "../lib/game.svelte";
   import type { State } from "../lib/types";
@@ -10,7 +10,7 @@
 
   const cur = $derived(st.current!);
   const revealing = $derived(st.phase === "reveal" || st.phase === "dispute");
-  const atoms = $derived(revealing ? (cur.reveal ?? cur.scenario ?? []) : (cur.scenario ?? []));
+  const atoms = $derived(cur.reveal ?? cur.scenario ?? []);
 
   const answerer = $derived(st.players.find((p) => p.id === cur.answererId));
   const hero = $derived(st.players.findIndex((p) => p.id === cur.answererId));
@@ -20,7 +20,7 @@
   const status = $derived.by(() => {
     switch (st.phase) {
       case "questionShown":
-        return "Читаем вопрос";
+        return cur.playbackId ? "Слушаем до конца трека" : "Читаем вопрос";
       case "buzzOpen":
         return "Жмите кнопку!";
       case "answering":
@@ -35,6 +35,7 @@
       case "reveal":
         // Вердикт называется прямо: одного правильного ответа на экране мало,
         // по нему не понять, засчитали попытку или нет.
+        if (cur.verdict === "half") return "Засчитана половина очков";
         if (cur.verdict === "correct") return "Ответ засчитан";
         if (cur.verdict === "wrong") return "Ответ не засчитан";
         return "Правильный ответ";
@@ -65,9 +66,11 @@
   </header>
 
   <main class="flex flex-1 flex-col items-center justify-center gap-6 overflow-hidden text-center">
-    {#each atoms as atom, i (i)}
-      <Media {atom} />
-    {/each}
+    {#if cur.reveal}
+      <MediaGroup {game} {atoms} playbackId={cur.playbackId} />
+    {:else}
+      <MediaGroup {game} {atoms} playbackId={cur.playbackId} question />
+    {/if}
 
     {#if revealing && cur.answers?.length}
       <div class="pop card border-good/50 bg-good/10 px-8 py-5">
@@ -93,8 +96,8 @@
       <p class="attempt text-center text-3xl">
         <span
           class="rounded-2xl px-5 py-2"
-          class:bg-good={cur.verdict === "correct"}
-          class:text-ink={cur.verdict === "correct"}
+          class:bg-good={cur.verdict === "correct" || cur.verdict === "half"}
+          class:text-ink={cur.verdict === "correct" || cur.verdict === "half"}
           class:bg-bad={cur.verdict === "wrong"}
         >
           «{cur.answerText}»

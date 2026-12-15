@@ -101,6 +101,8 @@
         {/if}
         {#if cur?.verdict === "correct"}
           <p class="text-xl font-bold text-good">Ответ засчитан</p>
+        {:else if cur?.verdict === "half"}
+          <p class="text-xl font-bold text-good">Засчитана половина очков</p>
         {:else if cur?.verdict === "wrong"}
           <p class="text-xl font-bold text-bad">Ответ не засчитан</p>
           {#if cur?.answerText}
@@ -126,7 +128,10 @@
           {st.winnerIds?.includes(me) ? "Победа!" : "Игра окончена"}
         </p>
         <p class="text-xl">Ваш результат: {myScore}</p>
+        {#if st.pack?.hasFinal && !st.final}<p>Никто не вышел в финал</p>{/if}
       </div>
+    {:else if st.phase === "roundOver"}
+      <p class="my-auto text-center text-2xl font-bold">Дальше — {st.nextRoundName}</p>
     {:else if cur}
       <div class="prompt space-y-2">
         <p class="text-sm uppercase text-muted">{cur.themeName} · {cur.price}</p>
