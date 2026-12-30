@@ -2,6 +2,7 @@
   import { theme } from "../lib/theme.svelte";
   import Buddy, { tint } from "../ui/Buddy.svelte";
   import BalanceButton from "./BalanceButton.svelte";
+  import Narration from "./Narration.svelte";
   import { primeAudio } from "../lib/audio";
   import type { Game } from "../lib/game.svelte";
   import type { State } from "../lib/types";
@@ -20,7 +21,7 @@
   }
 </script>
 
-<div class="lobby mx-auto grid h-full max-w-6xl items-center gap-8 p-6 lg:grid-cols-[auto_1fr]">
+<div class="lobby mx-auto grid h-full max-w-6xl items-center gap-8 overflow-y-auto p-6 lg:grid-cols-[auto_1fr]">
   <section class="card space-y-4 p-6 text-center">
     <img
       src="/api/rooms/{code}/qr.png"
@@ -69,6 +70,10 @@
         Без ведущего · проверка ответов автоматическая, апелляции решают игроки
       {/if}
     </p>
+
+    {#if st.narration}
+      <Narration {game} config={st.narration} />
+    {/if}
 
     <button class="btn-gold px-10 py-5 text-2xl" onclick={start} disabled={!canStart}>
       Начать игру

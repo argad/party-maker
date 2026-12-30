@@ -15,8 +15,9 @@ type State struct {
 	Phase  Phase  `json:"phase"`
 	Paused bool   `json:"paused"`
 
-	Settings Settings  `json:"settings"`
-	Pack     *PackInfo `json:"pack,omitempty"`
+	Settings  Settings   `json:"settings"`
+	Narration *Narration `json:"narration,omitempty"`
+	Pack      *PackInfo  `json:"pack,omitempty"`
 
 	Players []PlayerView `json:"players"`
 	Host    *PlayerView  `json:"host,omitempty"`
@@ -42,6 +43,16 @@ type State struct {
 
 	// WinnerIDs заполняется в gameOver. Победителей может быть несколько.
 	WinnerIDs []string `json:"winnerIds,omitempty"`
+}
+
+// Narration доступна только экрану, если сервер запущен с локальным синтезом.
+type Narration struct {
+	Voice   string `json:"voice"`
+	Speed   int    `json:"speed"`
+	Total   int    `json:"total"`
+	Ready   int    `json:"ready"`
+	Failed  int    `json:"failed"`
+	Preview string `json:"preview,omitempty"`
 }
 
 type PackInfo struct {
@@ -110,7 +121,8 @@ type CurrentView struct {
 	Reveal   []AtomView `json:"reveal,omitempty"`
 	Answers  []string   `json:"answers,omitempty"`
 	// PlaybackID есть только у экрана, пока сервер ждёт окончания воспроизведения.
-	PlaybackID int `json:"playbackId,omitempty"`
+	PlaybackID int    `json:"playbackId,omitempty"`
+	Speech     string `json:"speech,omitempty"`
 
 	// AnswererID — кто выиграл кнопку и отвечает.
 	AnswererID string `json:"answererId,omitempty"`
@@ -180,6 +192,9 @@ func (s State) ProjectFor(role Role, id string) State {
 		}
 		s.Final = &f
 	}
+	if role != RoleScreen {
+		s.Narration = nil
+	}
 	if role != RoleScreen && s.Pack != nil {
 		pack := *s.Pack
 		pack.Warnings = nil
@@ -198,6 +213,7 @@ func (s State) ProjectFor(role Role, id string) State {
 			cur.Scenario = textOnly(cur.Scenario)
 			cur.Reveal = textOnly(cur.Reveal)
 			cur.PlaybackID = 0
+			cur.Speech = ""
 		}
 
 		// Пока ответ не раскрыт, он не покидает сервер — кроме телефона

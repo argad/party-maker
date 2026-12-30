@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -16,7 +17,7 @@ type Checker struct {
 }
 
 // New возвращает nil, если проверка моделью отключена.
-func New(provider, model, key string) (*Checker, error) {
+func New(provider, model, key, proxy string) (*Checker, error) {
 	c := &Checker{provider: provider, model: strings.TrimSpace(model), client: &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -32,6 +33,22 @@ func New(provider, model, key string) (*Checker, error) {
 		c.key = strings.TrimSpace(key)
 		if c.key == "" {
 			return nil, fmt.Errorf("openrouter requires OPENROUTER_API_KEY")
+		}
+		if proxy = strings.TrimSpace(proxy); proxy != "" {
+			u, err := url.Parse(proxy)
+			if err != nil || u.Hostname() == "" || u.Port() == "" ||
+				(u.Scheme != "http" && u.Scheme != "socks5" && u.Scheme != "socks5h") {
+				return nil, fmt.Errorf("PM_OPENROUTER_PROXY must be an HTTP or SOCKS5 proxy URL with a port")
+			}
+			// Прокси принадлежит только этому клиенту. При сбое прямого повтора нет.
+			transport := http.DefaultTransport.(*http.Transport).Clone()
+			transport.Proxy = func(req *http.Request) (*url.URL, error) {
+				if req.URL.Scheme == "https" && req.URL.Host == "openrouter.ai" {
+					return u, nil
+				}
+				return nil, nil
+			}
+			c.client.Transport = transport
 		}
 	default:
 		return nil, fmt.Errorf("unknown AI provider %q (expected ollama or openrouter)", provider)

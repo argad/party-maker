@@ -100,6 +100,7 @@ export interface VoteView {
 }
 
 export interface CurrentView {
+  speech?: string;
   themeName: string;
   price: number;
   special?: string;
@@ -132,7 +133,17 @@ export interface FinalView {
   }[];
 }
 
+export interface Narration {
+  voice: string;
+  speed: number;
+  total: number;
+  ready: number;
+  failed: number;
+  preview?: string;
+}
+
 export interface State {
+  narration?: Narration;
   final?: FinalView;
   room: string;
   phase: Phase;
@@ -190,6 +201,9 @@ export interface ServerMsg {
 }
 
 export interface Command {
+  voice?: string;
+  speed?: number;
+  failed?: boolean;
   t: string;
   token?: string;
   name?: string;

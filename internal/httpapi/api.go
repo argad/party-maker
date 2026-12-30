@@ -57,6 +57,7 @@ func (a *API) Routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/rooms/{code}/pack", a.uploadPack)
 	mux.HandleFunc("GET /api/rooms/{code}/qr.png", a.roomQR)
 	mux.HandleFunc("GET /media/{code}/{mediaID}", a.media)
+	mux.HandleFunc("GET /media/{code}/speech/{clip}", a.speech)
 	mux.HandleFunc("GET /ws", ws.Handler(a.reg, a.log))
 
 	return mux

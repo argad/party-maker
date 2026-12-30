@@ -7,6 +7,7 @@ import (
 
 	"github.com/argad/party-maker/internal/proto"
 	"github.com/argad/party-maker/internal/siq"
+	"github.com/argad/party-maker/internal/tts"
 )
 
 // Минимальное время показа ответа без апелляции.
@@ -34,6 +35,7 @@ type currentQuestion struct {
 	themeIdx, questionIdx int
 	themeName             string
 	q                     siq.Question
+	speech                tts.Clip
 	playbackID            int // ненулевой, пока ждём окончания медиа вопроса или ответа
 
 	answererID    string
@@ -65,9 +67,11 @@ type game struct {
 	ownerToken string
 	rnd        *rand.Rand
 
-	phase    proto.Phase
-	settings proto.Settings
-	pack     *siq.Pack
+	phase     proto.Phase
+	settings  proto.Settings
+	narration *proto.Narration
+	clips     map[string]tts.Clip
+	pack      *siq.Pack
 
 	screen         *participant
 	host           *participant
@@ -137,6 +141,9 @@ func (g *game) setPack(p *siq.Pack) *proto.Error {
 		return errf(proto.ErrWrongPhase, "пак можно загрузить только до начала игры")
 	}
 	g.pack = p
+	if g.narration != nil {
+		g.resetNarration(g.narration.Voice, g.narration.Speed)
+	}
 	g.roundIdx = 0
 	g.resetGrid()
 	g.phase = proto.PhaseLobby
@@ -331,6 +338,8 @@ func (g *game) timeout(now time.Time) {
 		g.phase = proto.PhaseChecking
 		g.checkAnswer(now)
 	case proto.PhaseQuestionShown:
+		g.cur.playbackID = 0
+		g.cur.speech = tts.Clip{}
 		g.openBuzz(now)
 	case proto.PhaseBuzzOpen:
 		// Кнопку никто не нажал — вопрос сгорает без штрафа.

@@ -2,6 +2,7 @@
   import { theme } from "../lib/theme.svelte";
   import Buddy from "../ui/Buddy.svelte";
   import MediaGroup from "./MediaGroup.svelte";
+  import Speech from "./Speech.svelte";
   import Timer from "../ui/Timer.svelte";
   import type { Game } from "../lib/game.svelte";
   import type { State } from "../lib/types";
@@ -20,6 +21,7 @@
   const status = $derived.by(() => {
     switch (st.phase) {
       case "questionShown":
+        if (cur.speech) return "Слушаем вопрос";
         return cur.playbackId ? "Слушаем до конца трека" : "Читаем вопрос";
       case "buzzOpen":
         return "Жмите кнопку!";
@@ -69,7 +71,12 @@
     {#if cur.reveal}
       <MediaGroup {game} {atoms} playbackId={cur.playbackId} />
     {:else}
-      <MediaGroup {game} {atoms} playbackId={cur.playbackId} question />
+      <MediaGroup {game} {atoms} playbackId={cur.speech ? undefined : cur.playbackId} question />
+      {#if cur.speech && cur.playbackId}
+        {#key cur.playbackId}
+          <Speech {game} src={cur.speech} playbackId={cur.playbackId} speed={st.narration?.speed ?? 100} />
+        {/key}
+      {/if}
     {/if}
 
     {#if revealing && cur.answers?.length}

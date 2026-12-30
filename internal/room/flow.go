@@ -6,6 +6,7 @@ import (
 
 	"github.com/argad/party-maker/internal/proto"
 	"github.com/argad/party-maker/internal/siq"
+	"github.com/argad/party-maker/internal/tts"
 )
 
 // command разбирает команду клиента. Возвращает ошибку, которую надо отправить
@@ -28,6 +29,8 @@ func (g *game) command(p *participant, c proto.Command, now time.Time) *proto.Er
 		return g.cmdFinal(p, c, now)
 	case proto.CmdSettings:
 		return g.cmdSettings(p, c)
+	case proto.CmdNarration:
+		return g.cmdNarration(p, c)
 	case proto.CmdStart:
 		return g.cmdStart(p, now)
 	case proto.CmdPick:
@@ -41,6 +44,13 @@ func (g *game) command(p *participant, c proto.Command, now time.Time) *proto.Er
 		}
 		g.cur.playbackID = 0
 		if g.phase == proto.PhaseQuestionShown {
+			if g.cur.speech.ID != "" {
+				g.cur.speech = tts.Clip{}
+				if c.Failed && g.settings.ReadMS > 0 {
+					g.deadline = now.Add(time.Duration(g.settings.ReadMS) * time.Millisecond)
+					return nil
+				}
+			}
 			g.openBuzz(now)
 		} else if g.phase == proto.PhaseReveal && g.deadline.IsZero() {
 			g.advance(now)
@@ -153,6 +163,18 @@ func (g *game) cmdPick(p *participant, c proto.Command, now time.Time) *proto.Er
 		wrong:       make(map[string]bool),
 	}
 
+	// Готовность фиксируем при выборе: не прерываем чтение, если
+	// синтез закончился уже после показа вопроса.
+	if g.narration != nil && g.narration.Voice != "" {
+		if clip, ok := g.clips[tts.Text(g.cur.q)]; ok {
+			g.cur.speech = clip
+			g.phase = proto.PhaseQuestionShown
+			g.waitForPlayback()
+			// Страховка на случай, если браузер не пришлёт ни ended, ни error.
+			g.deadline = now.Add(clip.Duration*100/time.Duration(g.narration.Speed) + 10*time.Second)
+			return nil
+		}
+	}
 	readMS := g.settings.ReadMS
 	for _, atom := range g.cur.q.Scenario {
 		if atom.Kind != siq.AtomAudio {

@@ -43,7 +43,7 @@ func TestInferenceLog(t *testing.T) {
 				}
 				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})}
-			checker, err := New("ollama", "test-model", "")
+			checker, err := New("ollama", "test-model", "", "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -82,7 +82,7 @@ func TestLocalModel(t *testing.T) {
 	if model == "" {
 		t.Skip("set PM_TEST_AI_MODEL to run local inference")
 	}
-	checker, err := New("ollama", model, "")
+	checker, err := New("ollama", model, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,13 +118,48 @@ func TestLocalModel(t *testing.T) {
 }
 
 func TestProviderConfig(t *testing.T) {
-	if c, err := New("ollama", "", ""); err != nil || c != nil {
+	if c, err := New("ollama", "", "", ""); err != nil || c != nil {
 		t.Fatal("expected disabled checker")
 	}
 	for _, tc := range [][3]string{{"invalid", "model", "key"}, {"openrouter", "", "key"}, {"openrouter", "model", " "}} {
-		if _, err := New(tc[0], tc[1], tc[2]); err == nil {
+		if _, err := New(tc[0], tc[1], tc[2], ""); err == nil {
 			t.Errorf("accepted invalid config %v", tc)
 		}
+	}
+}
+
+func TestOpenRouterProxy(t *testing.T) {
+	for _, proxy := range []string{"http://127.0.0.1:10809", "socks5h://127.0.0.1:10808"} {
+		c, err := New("openrouter", "test", "dummy", proxy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr := c.client.Transport.(*http.Transport)
+		if tr == http.DefaultTransport {
+			t.Fatal("proxy must not modify the global transport")
+		}
+		for target, want := range map[string]bool{
+			"https://openrouter.ai/api/v1/chat/completions": true,
+			"http://openrouter.ai":                          false,
+			"https://openrouter.ai.example.com":             false,
+			"https://party.argad.xyz/media/test":            false,
+			"http://127.0.0.1:11434/api/chat":               false,
+		} {
+			req, err := http.NewRequest(http.MethodPost, target, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := tr.Proxy(req)
+			if err != nil || (got != nil) != want || (want && got.String() != proxy) {
+				t.Fatalf("unexpected proxy for %s: %v, %v", target, got, err)
+			}
+		}
+	}
+	if _, err := New("openrouter", "test", "dummy", "invalid"); err == nil {
+		t.Fatal("invalid proxy must fail at startup")
+	}
+	if c, err := New("ollama", "test", "", "invalid"); err != nil || c.client.Transport != nil {
+		t.Fatal("Ollama should ignore PM_OPENROUTER_PROXY")
 	}
 }
 
@@ -142,7 +177,7 @@ func TestOpenRouter(t *testing.T) {
 		{"invalid verdict", "bad", "stop", false, false, siq.NoCredit, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checker, err := New("openrouter", "vendor/model", "secret-key")
+			checker, err := New("openrouter", "vendor/model", "secret-key", "")
 			if err != nil {
 				t.Fatal(err)
 			}

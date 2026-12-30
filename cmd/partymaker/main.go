@@ -22,6 +22,7 @@ import (
 	"github.com/argad/party-maker/internal/proto"
 	"github.com/argad/party-maker/internal/room"
 	"github.com/argad/party-maker/internal/semantic"
+	"github.com/argad/party-maker/internal/tts"
 	"github.com/argad/party-maker/internal/web"
 )
 
@@ -35,6 +36,7 @@ func main() {
 	debug := flag.Bool("debug", os.Getenv("PM_DEBUG") != "", "подробные логи")
 	provider := flag.String("ai-provider", envOr("PM_AI_PROVIDER", "ollama"), "провайдер проверки ответов (ollama или openrouter)")
 	model := flag.String("ai-model", os.Getenv("PM_AI_MODEL"), "модель для проверки ответов (пусто — проверка отключена)")
+	ttsDir := flag.String("tts-dir", os.Getenv("PM_TTS_DIR"), "каталог проекта с tts/worker.py и .tts (пусто — без озвучки)")
 	flag.Parse()
 
 	level := slog.LevelInfo
@@ -44,6 +46,7 @@ func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
 	cfg := config{
+		ttsDir:   *ttsDir,
 		provider: *provider,
 		model:    *model,
 		addr:     *addr,
@@ -63,6 +66,7 @@ func main() {
 }
 
 type config struct {
+	ttsDir   string
 	provider string
 	model    string
 	addr     string
@@ -72,7 +76,7 @@ type config struct {
 }
 
 func run(cfg config, log *slog.Logger) error {
-	checker, err := semantic.New(cfg.provider, cfg.model, os.Getenv("OPENROUTER_API_KEY"))
+	checker, err := semantic.New(cfg.provider, cfg.model, os.Getenv("OPENROUTER_API_KEY"), os.Getenv("PM_OPENROUTER_PROXY"))
 	if err != nil {
 		return err
 	}
@@ -88,6 +92,14 @@ func run(cfg config, log *slog.Logger) error {
 
 	reg := room.NewRegistry(cfg.dataDir, cfg.maxRooms, log)
 	reg.Checker = checker
+	if cfg.ttsDir != "" {
+		reg.Speech, err = tts.New(cfg.ttsDir, log)
+		if err != nil {
+			return err
+		}
+		defer reg.Speech.Close()
+		log.Info("доступна локальная озвучка Qwen3-TTS", "dir", cfg.ttsDir)
+	}
 	api := httpapi.New(reg, cfg.api, log)
 
 	mux := api.Routes()

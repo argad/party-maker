@@ -12,6 +12,7 @@ import (
 	"github.com/argad/party-maker/internal/proto"
 	"github.com/argad/party-maker/internal/semantic"
 	"github.com/argad/party-maker/internal/siq"
+	"github.com/argad/party-maker/internal/tts"
 )
 
 // ErrRoomClosed возвращается, когда комнаты уже нет.
@@ -24,6 +25,7 @@ var ErrRoomClosed = errors.New("комната закрыта")
 // канала. Единственное исключение — pack: он неизменяем после загрузки,
 // поэтому HTTP-обработчик медиа читает его напрямую, не тревожа комнату.
 type Room struct {
+	speech     narrationJob
 	results    chan checkResult
 	Code       string
 	OwnerToken string
@@ -60,7 +62,7 @@ type envelope struct {
 	detach bool
 }
 
-func newRoom(code, mediaDir string, log *slog.Logger, onClose func(*Room), checker *semantic.Checker) *Room {
+func newRoom(code, mediaDir string, log *slog.Logger, onClose func(*Room), checker *semantic.Checker, engine *tts.Engine) *Room {
 	r := &Room{
 		Code:       code,
 		OwnerToken: newToken(),
@@ -74,6 +76,10 @@ func newRoom(code, mediaDir string, log *slog.Logger, onClose func(*Room), check
 		clientOf:   make(map[string]*Client),
 	}
 	r.g = newGame(code, r.OwnerToken, rand.New(rand.NewSource(time.Now().UnixNano())), time.Now())
+	if engine != nil {
+		r.speech.engine = engine
+		r.g.resetNarration("", 100)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	if checker != nil {
 		r.g.beginCheck = func(q siq.Question, text string, allowHalf bool) {
@@ -162,6 +168,11 @@ func (r *Room) run() {
 			results = nil
 		}
 		select {
+		case update := <-r.speech.updates:
+			r.g.applyNarration(update)
+			if r.g.phase != proto.PhaseLobby {
+				continue
+			}
 		case result := <-results:
 			if result.err != nil {
 				r.g.cur.aiUnavailable = true
@@ -262,6 +273,7 @@ func (r *Room) detachClient(c *Client, now time.Time) {
 // изменился баланс), и клиенту удобнее запустить анимацию до того, как он
 // применил новое состояние.
 func (r *Room) flush() {
+	r.syncNarration()
 	for _, ev := range r.g.takeEvents() {
 		e := ev
 		r.broadcast(proto.ServerMsg{T: proto.MsgEvent, Event: &e})

@@ -51,6 +51,7 @@ const MaxPlayers = 10
 const (
 	CmdJoin       = "join"
 	CmdSettings   = "settings"
+	CmdNarration  = "narration"
 	CmdStart      = "start"
 	CmdPick       = "pick"
 	CmdEliminate  = "eliminate"
@@ -82,13 +83,16 @@ type Command struct {
 
 	// settings
 	Settings *Settings `json:"settings,omitempty"`
+	Voice    string    `json:"voice,omitempty"`
+	Speed    int       `json:"speed,omitempty"` // скорость воспроизведения в процентах
 
 	// pick, eliminate (только ThemeIdx)
 	ThemeIdx    int `json:"themeIdx,omitempty"`
 	QuestionIdx int `json:"questionIdx,omitempty"`
 
 	// mediaDone
-	PlaybackID int `json:"playbackId,omitempty"`
+	PlaybackID int  `json:"playbackId,omitempty"`
+	Failed     bool `json:"failed,omitempty"`
 
 	// buzz: клиентская метка времени. В MVP игнорируется — калибровки нет,
 	// поле заведено сразу, чтобы включение калибровки не меняло протокол.

@@ -54,6 +54,22 @@ func (a *API) media(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, m.Name, st.ModTime(), f)
 }
 
+func (a *API) speech(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.ownerRoom(r)
+	if !ok {
+		http.Error(w, "нет доступа", http.StatusForbidden)
+		return
+	}
+	path := rm.SpeechPath(r.PathValue("clip"))
+	if path == "" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "audio/wav")
+	w.Header().Set("Cache-Control", "private, no-store")
+	http.ServeFile(w, r, path)
+}
+
 // roomQR отдаёт QR со ссылкой на вход. Показывает его экран, поэтому
 // и запрашивает тоже он.
 func (a *API) roomQR(w http.ResponseWriter, r *http.Request) {

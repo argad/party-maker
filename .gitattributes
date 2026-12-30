@@ -1,0 +1,3 @@
+play-openrouter.cmd text eol=crlf
+deploy/raspberry-pi/*.sh text eol=lf
+deploy/raspberry-pi/*.service text eol=lf

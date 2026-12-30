@@ -24,6 +24,10 @@ func (g *game) snapshot(now time.Time) proto.State {
 		RemainingMS:  g.remainingMS(now),
 	}
 
+	if g.narration != nil {
+		n := *g.narration
+		st.Narration = &n
+	}
 	if g.pack != nil {
 		st.Pack = &proto.PackInfo{
 			Name:      g.pack.Name,
@@ -54,6 +58,10 @@ func (g *game) snapshot(now time.Time) proto.State {
 	}
 	if g.cur != nil {
 		st.Current = g.currentView()
+		if g.cur.speech.ID != "" {
+			st.Current.Speech = g.speechURL(g.cur.speech)
+			st.RemainingMS = 0 // технический предел, а не таймер чтения
+		}
 	}
 	if g.phase == proto.PhaseRoundOver {
 		if g.roundIdx+1 < len(g.pack.Rounds) {

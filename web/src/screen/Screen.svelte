@@ -29,7 +29,7 @@
     if (!state || !game.live || game.fatal || state.paused) return false;
     if (state.phase === "pick" || state.phase === "finalEliminate" || state.phase === "finalBet") return true;
     const question = state.current;
-    if (!question) return false;
+    if (!question || question.speech) return false;
     const hasMedia = (atoms: typeof question.scenario) =>
       atoms?.some(({ kind }) => kind === "audio" || kind === "video");
     const showingAnswer = ["dispute", "reveal", "voting"].includes(state.phase);
