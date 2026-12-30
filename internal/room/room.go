@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/argad/party-maker/internal/semantic"
 	"log/slog"
 	"math/rand"
 	"sync/atomic"
 	"time"
 
 	"github.com/argad/party-maker/internal/proto"
+	"github.com/argad/party-maker/internal/semantic"
 	"github.com/argad/party-maker/internal/siq"
+	"github.com/argad/party-maker/internal/tts"
 )
 
 // ErrRoomClosed возвращается, когда комнаты уже нет.
@@ -24,6 +25,7 @@ var ErrRoomClosed = errors.New("комната закрыта")
 // канала. Единственное исключение — pack: он неизменяем после загрузки,
 // поэтому HTTP-обработчик медиа читает его напрямую, не тревожа комнату.
 type Room struct {
+	speech     narrationJob
 	results    chan checkResult
 	Code       string
 	OwnerToken string
@@ -50,7 +52,7 @@ type Room struct {
 
 // envelope — сообщение от транспорта.
 type checkResult struct {
-	accepted bool
+	accepted siq.Credit
 	err      error
 }
 
@@ -60,7 +62,7 @@ type envelope struct {
 	detach bool
 }
 
-func newRoom(code, mediaDir string, log *slog.Logger, onClose func(*Room), model string) *Room {
+func newRoom(code, mediaDir string, log *slog.Logger, onClose func(*Room), checker *semantic.Checker, engine *tts.Engine) *Room {
 	r := &Room{
 		Code:       code,
 		OwnerToken: newToken(),
@@ -74,16 +76,22 @@ func newRoom(code, mediaDir string, log *slog.Logger, onClose func(*Room), model
 		clientOf:   make(map[string]*Client),
 	}
 	r.g = newGame(code, r.OwnerToken, rand.New(rand.NewSource(time.Now().UnixNano())), time.Now())
+	if engine != nil {
+		r.speech.engine = engine
+		r.g.resetNarration("", 100)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	if model != "" {
-		r.results = make(chan checkResult, 1)
-		r.g.beginCheck = func(q siq.Question, text string) {
+	if checker != nil {
+		r.g.beginCheck = func(q siq.Question, text string, allowHalf bool) {
+			// Пропущенный вопрос может получить результат уже после выбора следующего.
+			results := make(chan checkResult, 1)
+			r.results = results
 			go func() {
 				timeout, stop := context.WithTimeout(ctx, 20*time.Second)
 				defer stop()
-				accepted, err := semantic.Check(timeout, model, q, text)
+				accepted, err := checker.Check(timeout, r.log, q, text, allowHalf)
 				select {
-				case r.results <- checkResult{accepted, err}:
+				case results <- checkResult{accepted, err}:
 				case <-ctx.Done():
 				}
 			}()
@@ -160,9 +168,13 @@ func (r *Room) run() {
 			results = nil
 		}
 		select {
+		case update := <-r.speech.updates:
+			r.g.applyNarration(update)
+			if r.g.phase != proto.PhaseLobby {
+				continue
+			}
 		case result := <-results:
 			if result.err != nil {
-				r.log.Warn("ИИ недоступен", "err", result.err)
 				r.g.cur.aiUnavailable = true
 			}
 			r.g.finishCheck(result.accepted, time.Now())
@@ -261,6 +273,7 @@ func (r *Room) detachClient(c *Client, now time.Time) {
 // изменился баланс), и клиенту удобнее запустить анимацию до того, как он
 // применил новое состояние.
 func (r *Room) flush() {
+	r.syncNarration()
 	for _, ev := range r.g.takeEvents() {
 		e := ev
 		r.broadcast(proto.ServerMsg{T: proto.MsgEvent, Event: &e})
@@ -274,10 +287,14 @@ func (r *Room) broadcastState() {
 	}
 	full := r.g.snapshot(time.Now())
 
-	// Снапшот зависит только от роли, поэтому сериализуется трижды, а не
-	// по разу на каждого подключённого.
+	// В финале участник видит собственную ставку и ответ даже после реконнекта.
 	cache := make(map[proto.Role][]byte, 3)
 	for c, p := range r.conns {
+		if full.Final != nil && p.role == proto.RolePlayer {
+			st := full.ProjectFor(p.role, p.id)
+			r.deliver(c, mustJSON(proto.ServerMsg{T: proto.MsgState, State: &st}))
+			continue
+		}
 		body, ok := cache[p.role]
 		if !ok {
 			st := full.Project(p.role)

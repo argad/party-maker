@@ -106,7 +106,7 @@ type harness struct {
 func newHarness(t *testing.T, players int) *harness {
 	t.Helper()
 
-	r := newRoom("TEST01", t.TempDir(), quietLog(), func(*Room) {}, "")
+	r := newRoom("TEST01", t.TempDir(), quietLog(), func(*Room) {}, nil, nil)
 	t.Cleanup(func() { r.Close("test"); <-r.Done() })
 
 	h := &harness{t: t, room: r, screen: NewClient()}
@@ -193,7 +193,7 @@ func TestBuzzRaceHasSingleWinner(t *testing.T) {
 // Комната не имеет права ждать чей-то сокет: клиента, который не разгребает
 // очередь, отцепляют.
 func TestSlowClientIsDropped(t *testing.T) {
-	r := newRoom("SLOW01", t.TempDir(), quietLog(), func(*Room) {}, "")
+	r := newRoom("SLOW01", t.TempDir(), quietLog(), func(*Room) {}, nil, nil)
 	t.Cleanup(func() { r.Close("test"); <-r.Done() })
 
 	screen := NewClient()

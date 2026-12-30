@@ -64,6 +64,8 @@
       <p class="text-center text-lg text-muted">Ждём запуска игры с экрана</p>
     {:else if st.phase === "gameOver"}
       <p class="text-center text-2xl font-bold text-gold">Игра окончена</p>
+    {:else if st.phase === "roundOver"}
+      <p class="text-center text-lg">Дальше — {st.nextRoundName}</p>
     {:else}
       <p class="text-center text-lg text-muted">
         Ход выбирает {st.players.find((p) => p.id === st.turnPlayerId)?.name ?? "…"}

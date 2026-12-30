@@ -15,3 +15,8 @@ node_modules/
 /partymaker
 /partymaker.exe
 /partymaker.exe~
+/release/
+
+# Локальная озвучка: Python, веса Qwen, кеш WAV.
+/.tts/
+/tts/__pycache__/

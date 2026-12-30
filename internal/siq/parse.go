@@ -109,14 +109,18 @@ func (p *parser) warnf(format string, args ...any) {
 }
 
 func (p *parser) round(xr xRound) {
-	// Финальный раунд в MVP не играется — см. docs/product.md.
-	if strings.EqualFold(xr.Type, "final") {
+	out := Round{Name: strings.TrimSpace(xr.Name)}
+	final := strings.EqualFold(strings.TrimSpace(xr.Type), "final")
+	if final && p.pack.Final != nil {
+		p.warnf("повторный финальный раунд %q пропущен", out.Name)
 		return
 	}
-
-	out := Round{Name: strings.TrimSpace(xr.Name)}
 	for _, xt := range xr.Themes {
 		if t, ok := p.theme(xt); ok {
+			if final && len(t.Questions) > 1 {
+				p.warnf("финал, тема %q: выбран первый вопрос по стоимости", t.Name)
+				t.Questions = t.Questions[:1]
+			}
 			out.Themes = append(out.Themes, t)
 		}
 	}
@@ -124,7 +128,14 @@ func (p *parser) round(xr xRound) {
 		p.warnf("раунд %q пропущен: не осталось играбельных тем", out.Name)
 		return
 	}
-	p.pack.Rounds = append(p.pack.Rounds, out)
+	if final {
+		if out.Name == "" {
+			out.Name = "Финальный раунд"
+		}
+		p.pack.Final = &out
+	} else {
+		p.pack.Rounds = append(p.pack.Rounds, out)
+	}
 }
 
 func (p *parser) theme(xt xTheme) (Theme, bool) {

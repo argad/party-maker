@@ -1,0 +1,20 @@
+[Unit]
+Description=Party Maker (OpenRouter)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=partymaker-openrouter
+StateDirectoryMode=0700
+EnvironmentFile=/etc/partymaker-openrouter.env
+ExecStart=/usr/local/bin/partymaker-openrouter -addr 127.0.0.1:8080 -trust-proxy -data /var/lib/partymaker-openrouter -max-rooms 5 -ai-provider openrouter -ai-model openai/gpt-4o-mini -tts-dir=
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

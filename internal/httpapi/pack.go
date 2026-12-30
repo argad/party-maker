@@ -82,6 +82,7 @@ func (a *API) uploadPack(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":      pack.Name,
 		"rounds":    len(pack.Rounds),
+		"hasFinal":  pack.Final != nil,
 		"themes":    pack.ThemeCount(),
 		"questions": pack.QuestionCount(),
 		"media":     len(pack.Media),

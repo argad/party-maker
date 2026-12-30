@@ -7,9 +7,10 @@ import (
 
 	"github.com/argad/party-maker/internal/proto"
 	"github.com/argad/party-maker/internal/siq"
+	"github.com/argad/party-maker/internal/tts"
 )
 
-// Сколько правильный ответ висит на экране перед возвратом к сетке.
+// Минимальное время показа ответа без апелляции.
 const revealMS = 6000
 
 // Сколько показывается заставка окончания раунда.
@@ -34,6 +35,8 @@ type currentQuestion struct {
 	themeIdx, questionIdx int
 	themeName             string
 	q                     siq.Question
+	speech                tts.Clip
+	playbackID            int // ненулевой, пока ждём окончания медиа вопроса или ответа
 
 	answererID    string
 	answerText    string
@@ -59,27 +62,31 @@ type currentQuestion struct {
 //
 // Ни одно поле не защищено мьютексом: у game один владелец — горутина комнаты.
 type game struct {
-	beginCheck func(siq.Question, string)
+	beginCheck func(siq.Question, string, bool)
 	code       string
 	ownerToken string
 	rnd        *rand.Rand
 
-	phase    proto.Phase
-	settings proto.Settings
-	pack     *siq.Pack
+	phase     proto.Phase
+	settings  proto.Settings
+	narration *proto.Narration
+	clips     map[string]tts.Clip
+	pack      *siq.Pack
 
-	screen  *participant
-	host    *participant
-	players []*participant
-	byID    map[string]*participant
-	byToken map[string]*participant
-	nextID  int
+	screen         *participant
+	host           *participant
+	players        []*participant
+	byID           map[string]*participant
+	byToken        map[string]*participant
+	nextID         int
+	nextPlaybackID int
 
 	roundIdx int
 	// taken — сыгранные клетки текущего раунда: тема × вопрос.
 	taken  [][]bool
 	turnID string
 	cur    *currentQuestion
+	final  *finalRound
 
 	// deadline — конец текущей фазы. Ноль означает «фаза без таймера».
 	deadline time.Time
@@ -134,6 +141,9 @@ func (g *game) setPack(p *siq.Pack) *proto.Error {
 		return errf(proto.ErrWrongPhase, "пак можно загрузить только до начала игры")
 	}
 	g.pack = p
+	if g.narration != nil {
+		g.resetNarration(g.narration.Voice, g.narration.Speed)
+	}
 	g.roundIdx = 0
 	g.resetGrid()
 	g.phase = proto.PhaseLobby
@@ -273,8 +283,8 @@ func (g *game) pause(now time.Time) {
 	g.paused = true
 	if !g.deadline.IsZero() {
 		g.remaining = g.deadline.Sub(now)
-		if g.remaining < 0 {
-			g.remaining = 0
+		if g.remaining <= 0 {
+			g.remaining = time.Nanosecond
 		}
 		g.deadline = time.Time{}
 	}
@@ -318,18 +328,34 @@ func (g *game) timeout(now time.Time) {
 	g.deadline = time.Time{}
 
 	switch g.phase {
+	case proto.PhaseFinalEliminate:
+		g.removeTheme(g.final.randomTheme(g.rnd), now)
+	case proto.PhaseFinalBet:
+		g.openFinalQuestion(now)
+	case proto.PhaseFinalAnswer:
+		g.reviewFinal(now)
+	case proto.PhaseFinalJudge:
+		g.phase = proto.PhaseChecking
+		g.checkAnswer(now)
 	case proto.PhaseQuestionShown:
+		g.cur.playbackID = 0
+		g.cur.speech = tts.Clip{}
 		g.openBuzz(now)
 	case proto.PhaseBuzzOpen:
 		// Кнопку никто не нажал — вопрос сгорает без штрафа.
 		g.startReveal(now)
 	case proto.PhaseAnswering, proto.PhaseJudging:
 		// Не ответил вовремя — то же, что ответил неверно.
-		g.resolveAnswer(false, now)
+		g.resolveAnswer(siq.NoCredit, now)
 	case proto.PhaseVoting:
 		g.tallyDispute(now)
 	case proto.PhaseReveal, proto.PhaseDispute:
-		g.advance(now)
+		if g.cur.playbackID == 0 {
+			g.advance(now)
+		} else {
+			// Окно апелляции закрывается вовремя, даже если запись ещё идёт.
+			g.phase = proto.PhaseReveal
+		}
 	case proto.PhaseRoundOver:
 		g.startRound(now)
 	}

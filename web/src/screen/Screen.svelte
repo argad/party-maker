@@ -1,8 +1,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { theme } from "../lib/theme.svelte";
+  import quizLoop from "../assets/quiz-loop.wav";
   import { Game } from "../lib/game.svelte";
   import Board from "./Board.svelte";
+  import Final from "./Final.svelte";
   import Lobby from "./Lobby.svelte";
   import Over from "./Over.svelte";
   import Question from "./Question.svelte";
@@ -22,12 +24,37 @@
   });
 
   const state = $derived(game.state);
+  let soundtrack: HTMLAudioElement;
+  const musicEnabled = $derived.by(() => {
+    if (!state || !game.live || game.fatal || state.paused) return false;
+    if (state.phase === "pick" || state.phase === "finalEliminate" || state.phase === "finalBet") return true;
+    const question = state.current;
+    if (!question || question.speech) return false;
+    const hasMedia = (atoms: typeof question.scenario) =>
+      atoms?.some(({ kind }) => kind === "audio" || kind === "video");
+    const showingAnswer = ["dispute", "reveal", "voting"].includes(state.phase);
+    return !hasMedia(question.scenario) && !(showingAnswer && hasMedia(question.reveal));
+  });
+
+  function playMusic() {
+    if (musicEnabled && soundtrack.paused) {
+      soundtrack.volume = 0.4;
+      void soundtrack.play().catch(() => {});
+    }
+  }
+
+  $effect(() => {
+    if (musicEnabled) playMusic();
+    else soundtrack.pause();
+  });
   const inGame = $derived(
     state !== null && state.phase !== "setup" && state.phase !== "lobby",
   );
 </script>
 
 <svelte:window
+  onclick={playMusic}
+  onkeydown={playMusic}
   onbeforeunload={(e) => {
     // Закрытая вкладка = закрытая комната через минуту. Стоит переспросить.
     if (inGame) {
@@ -36,6 +63,8 @@
     }
   }}
 />
+
+<audio bind:this={soundtrack} src={quizLoop} loop preload="none"></audio>
 
 <main class:screen-playing={inGame && !game.fatal} class="safe flex h-(--page-height) flex-col">
   {#if game.fatal}
@@ -55,13 +84,15 @@
       </div>
     {/if}
 
-    <div class="screen-stage min-h-0 flex-1 overflow-hidden">
+    <div class="screen-stage min-h-0 flex-1 overflow-hidden" class:col-span-full={state.final && state.phase !== "gameOver"}>
       {#if state.phase === "setup"}
         <Setup {game} {code} />
       {:else if state.phase === "lobby"}
         <Lobby {game} st={state} {code} />
       {:else if state.phase === "gameOver"}
         <Over {game} st={state} />
+      {:else if state.final}
+        <Final {game} st={state} final={state.final} />
       {:else if state.current}
         <Question {game} st={state} />
       {:else if state.phase === "roundOver"}
@@ -76,7 +107,7 @@
       {/if}
     </div>
 
-    {#if inGame && !(theme.gang && state.phase === "gameOver")}
+    {#if inGame && (state.phase === "gameOver" ? !theme.gang : !state.final)}
       <Scores {game} st={state} />
     {/if}
   {/if}

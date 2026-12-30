@@ -190,12 +190,15 @@ func TestUploadPackOpensLobby(t *testing.T) {
 		t.Errorf("вопросов = %v, ожидалось 144", got)
 	}
 	if got := out["rounds"]; got != float64(4) {
-		t.Errorf("раундов = %v, ожидалось 4 (финальный не играется)", got)
+		t.Errorf("обычных раундов = %v, ожидалось 4", got)
+	}
+	if out["hasFinal"] != true {
+		t.Error("финал отсутствует в отчёте")
 	}
 
 	screen := e.dial(proto.Command{T: proto.CmdJoin, Token: e.token, Role: proto.RoleScreen})
 	st := screen.waitState("лобби", func(s *proto.State) bool { return s.Phase == proto.PhaseLobby })
-	if st.Pack == nil || st.Pack.Questions != 144 {
+	if st.Pack == nil || st.Pack.Questions != 144 || !st.Pack.HasFinal {
 		t.Errorf("в состоянии нет пака или неверное число вопросов: %+v", st.Pack)
 	}
 }

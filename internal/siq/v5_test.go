@@ -109,7 +109,10 @@ func TestV5Structure(t *testing.T) {
 	pack := openV5(t)
 
 	if got, want := len(pack.Rounds), 1; got != want {
-		t.Errorf("раундов = %d, ожидался %d (финальный не играется)", got, want)
+		t.Errorf("обычных раундов = %d, ожидался %d", got, want)
+	}
+	if pack.Final == nil || len(pack.Final.Themes) != 1 || pack.Final.Themes[0].Questions[0].Scenario[0].Text != "Финал" {
+		t.Fatal("не прочитан финал с одной темой")
 	}
 	// Шесть вопросов минус один со ссылкой на внешний адрес.
 	if got, want := pack.QuestionCount(), 5; got != want {

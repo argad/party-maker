@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/argad/party-maker/internal/proto"
+	"github.com/argad/party-maker/internal/siq"
+	"github.com/argad/party-maker/internal/tts"
 )
 
 // command разбирает команду клиента. Возвращает ошибку, которую надо отправить
@@ -23,17 +25,42 @@ func (g *game) command(p *participant, c proto.Command, now time.Time) *proto.Er
 	}
 
 	switch c.T {
+	case proto.CmdEliminate, proto.CmdBet:
+		return g.cmdFinal(p, c, now)
 	case proto.CmdSettings:
 		return g.cmdSettings(p, c)
+	case proto.CmdNarration:
+		return g.cmdNarration(p, c)
 	case proto.CmdStart:
 		return g.cmdStart(p, now)
 	case proto.CmdPick:
 		return g.cmdPick(p, c, now)
+	case proto.CmdMediaDone:
+		if p.role != proto.RoleScreen {
+			return errf(proto.ErrForbidden, "окончание воспроизведения подтверждает только экран")
+		}
+		if g.cur == nil || c.PlaybackID == 0 || c.PlaybackID != g.cur.playbackID {
+			return errf(proto.ErrWrongPhase, "нет такого воспроизведения")
+		}
+		g.cur.playbackID = 0
+		if g.phase == proto.PhaseQuestionShown {
+			if g.cur.speech.ID != "" {
+				g.cur.speech = tts.Clip{}
+				if c.Failed && g.settings.ReadMS > 0 {
+					g.deadline = now.Add(time.Duration(g.settings.ReadMS) * time.Millisecond)
+					return nil
+				}
+			}
+			g.openBuzz(now)
+		} else if g.phase == proto.PhaseReveal && g.deadline.IsZero() {
+			g.advance(now)
+		}
+		return nil
 	case proto.CmdSkip:
 		if p.role != proto.RoleScreen {
 			return errf(proto.ErrForbidden, "вопрос пропускает только экран")
 		}
-		if g.cur == nil {
+		if g.cur == nil || g.final != nil {
 			return errf(proto.ErrWrongPhase, "нет текущего вопроса")
 		}
 		g.advance(now)
@@ -41,6 +68,9 @@ func (g *game) command(p *participant, c proto.Command, now time.Time) *proto.Er
 	case proto.CmdBuzz, proto.CmdPass:
 		return g.cmdBuzzOrPass(p, c.T, now)
 	case proto.CmdAnswer:
+		if g.phase == proto.PhaseFinalAnswer {
+			return g.cmdFinal(p, c, now)
+		}
 		return g.cmdAnswer(p, c, now)
 	case proto.CmdDispute:
 		return g.cmdDispute(p, now)
@@ -133,9 +163,34 @@ func (g *game) cmdPick(p *participant, c proto.Command, now time.Time) *proto.Er
 		wrong:       make(map[string]bool),
 	}
 
-	if g.settings.ReadMS > 0 {
+	// Готовность фиксируем при выборе: не прерываем чтение, если
+	// синтез закончился уже после показа вопроса.
+	if g.narration != nil && g.narration.Voice != "" {
+		if clip, ok := g.clips[tts.Text(g.cur.q)]; ok {
+			g.cur.speech = clip
+			g.phase = proto.PhaseQuestionShown
+			g.waitForPlayback()
+			// Страховка на случай, если браузер не пришлёт ни ended, ни error.
+			g.deadline = now.Add(clip.Duration*100/time.Duration(g.narration.Speed) + 10*time.Second)
+			return nil
+		}
+	}
+	readMS := g.settings.ReadMS
+	for _, atom := range g.cur.q.Scenario {
+		if atom.Kind != siq.AtomAudio {
+			continue
+		}
+		if g.settings.MusicReadMS == nil {
+			g.phase = proto.PhaseQuestionShown
+			g.waitForPlayback()
+			return nil
+		}
+		readMS = *g.settings.MusicReadMS
+		break
+	}
+	if readMS > 0 {
 		g.phase = proto.PhaseQuestionShown
-		g.deadline = now.Add(time.Duration(g.settings.ReadMS) * time.Millisecond)
+		g.deadline = now.Add(time.Duration(readMS) * time.Millisecond)
 	} else {
 		g.openBuzz(now)
 	}
@@ -159,7 +214,7 @@ func (g *game) cmdBuzzOrPass(p *participant, command string, now time.Time) *pro
 	if command == proto.CmdPass {
 		g.cur.passed[p.id] = true
 		if len(g.eligibleBuzzers()) == 0 {
-			g.advance(now)
+			g.startReveal(now)
 		}
 		return nil
 	}
@@ -189,17 +244,24 @@ func (g *game) cmdAnswer(p *participant, c proto.Command, now time.Time) *proto.
 	if g.cur.answererID != p.id {
 		return errf(proto.ErrForbidden, "отвечает тот, кто выиграл кнопку")
 	}
-	text := strings.TrimSpace(c.Text)
-	if text == "" {
-		return errf(proto.ErrBadRequest, "пустой ответ")
+	text, err := answerText(c.Text)
+	if err != nil {
+		return err
 	}
-	if len([]rune(text)) > 200 {
-		return errf(proto.ErrBadRequest, "ответ длиннее 200 символов")
-	}
-
 	g.cur.answerText = text
 	g.checkAnswer(now)
 	return nil
+}
+
+func answerText(raw string) (string, *proto.Error) {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return "", errf(proto.ErrBadRequest, "пустой ответ")
+	}
+	if len([]rune(text)) > 200 {
+		return "", errf(proto.ErrBadRequest, "ответ длиннее 200 символов")
+	}
+	return text, nil
 }
 
 // checkAnswer сверяет введённый ответ с паком.
@@ -208,18 +270,26 @@ func (g *game) cmdAnswer(p *participant, c proto.Command, now time.Time) *proto.
 // окно, чтобы оспорить вердикт: формулировки в паках бывают такими, что
 // буквальное совпадение недостижимо.
 func (g *game) checkAnswer(now time.Time) {
-	matched := g.cur.q.Matches(g.cur.answerText)
-	if !matched && g.beginCheck != nil {
+	allowHalf := g.final == nil && g.settings.MusicHalfCredit
+	matched := g.cur.q.ExactCredit(g.cur.answerText, allowHalf)
+	if g.final != nil && matched == siq.NoCredit && g.cur.q.MatchesBeforeExplanation(g.cur.answerText) {
+		matched = siq.FullCredit
+	}
+	if matched == siq.NoCredit && g.beginCheck != nil {
 		g.phase = proto.PhaseChecking
 		g.deadline = time.Time{}
-		g.beginCheck(g.cur.q, g.cur.answerText)
+		g.beginCheck(g.cur.q, g.cur.answerText, allowHalf)
 		return
 	}
 	g.finishCheck(matched, now)
 }
 
-func (g *game) finishCheck(accepted bool, now time.Time) {
-	if !accepted {
+func (g *game) finishCheck(accepted siq.Credit, now time.Time) {
+	if g.final != nil {
+		g.scoreFinal(accepted == siq.FullCredit, now)
+		return
+	}
+	if accepted == siq.NoCredit {
 		g.cur.rejected[g.cur.answererID] = g.cur.answerText
 	}
 	g.resolveAnswer(accepted, now)
@@ -276,14 +346,28 @@ func (g *game) cmdJudge(p *participant, c proto.Command, now time.Time) *proto.E
 	if p.role != proto.RoleHost {
 		return errf(proto.ErrForbidden, "судит ведущий")
 	}
+	if g.phase == proto.PhaseFinalJudge {
+		if p != g.host || c.PlayerID != g.cur.answererID {
+			return errf(proto.ErrForbidden, "проверьте, чей ответ сейчас на экране")
+		}
+		g.scoreFinal(c.Accept, now)
+		return nil
+	}
 	if g.phase != proto.PhaseJudging {
 		return errf(proto.ErrWrongPhase, "сейчас нечего судить")
 	}
-	g.finishCheck(c.Accept, now)
+	credit := siq.NoCredit
+	if c.Accept {
+		credit = siq.FullCredit
+	}
+	g.finishCheck(credit, now)
 	return nil
 }
 
 func (g *game) cmdSetBalance(p *participant, c proto.Command) *proto.Error {
+	if g.final != nil && g.phase != proto.PhaseGameOver {
+		return errf(proto.ErrWrongPhase, "во время финала баланс зафиксирован")
+	}
 	if p.role != proto.RoleScreen {
 		return errf(proto.ErrForbidden, "баланс правит экран")
 	}
@@ -342,16 +426,21 @@ func (g *game) openBuzz(now time.Time) {
 // Верно — стоимость вопроса в плюс и ход к ответившему. Неверно — стоимость
 // в минус, баланс может уйти в отрицательные значения, а вопрос остаётся
 // открытым для остальных.
-func (g *game) resolveAnswer(accept bool, now time.Time) {
+func (g *game) resolveAnswer(credit siq.Credit, now time.Time) {
 	answerer := g.byID[g.cur.answererID]
 	if answerer == nil {
 		g.startReveal(now)
 		return
 	}
 
-	if accept {
+	if credit != siq.NoCredit {
 		g.cur.verdict = proto.VerdictCorrect
-		g.award(answerer, g.cur.q.Price)
+		points := g.cur.q.Price
+		if credit == siq.HalfCredit {
+			points /= 2
+			g.cur.verdict = proto.VerdictHalf
+		}
+		g.award(answerer, points)
 		g.turnID = answerer.id
 		g.startReveal(now)
 		return
@@ -417,7 +506,11 @@ func (g *game) tallyDispute(now time.Time) {
 			g.award(answerer, 2*g.cur.q.Price)
 			delete(g.cur.wrong, answerer.id)
 			g.cur.verdict = proto.VerdictCorrect
-			g.turnID = answerer.id
+			if g.final != nil {
+				g.final.current().Verdict = proto.VerdictCorrect
+			} else {
+				g.turnID = answerer.id
+			}
 		}
 	}
 
@@ -426,7 +519,22 @@ func (g *game) tallyDispute(now time.Time) {
 	g.startReveal(now)
 }
 
+// У вопроса и ответа разные номера, даже если в паке совпадают файлы.
+func (g *game) waitForPlayback() {
+	g.nextPlaybackID++
+	g.cur.playbackID = g.nextPlaybackID
+}
+
 func (g *game) startReveal(now time.Time) {
+	// После голосования продолжается тот же показ, даже если запись уже закончилась.
+	if !g.cur.disputed {
+		for _, atom := range g.cur.q.Reveal {
+			if atom.Kind == siq.AtomAudio || atom.Kind == siq.AtomVideo {
+				g.waitForPlayback()
+				break
+			}
+		}
+	}
 	if len(g.cur.rejected) > 0 && !g.cur.disputed {
 		g.phase = proto.PhaseDispute
 		g.deadline = now.Add(time.Duration(g.settings.AppealMS) * time.Millisecond)
@@ -439,6 +547,11 @@ func (g *game) startReveal(now time.Time) {
 // advance возвращает игру к сетке после показа ответа.
 func (g *game) advance(now time.Time) {
 	g.cur = nil
+	if g.final != nil {
+		g.final.index++
+		g.reviewFinal(now)
+		return
+	}
 
 	if !g.roundDone() {
 		g.phase = proto.PhasePick
@@ -446,7 +559,7 @@ func (g *game) advance(now time.Time) {
 		g.assignTurn()
 		return
 	}
-	if g.roundIdx+1 >= len(g.pack.Rounds) {
+	if g.roundIdx+1 >= len(g.pack.Rounds) && g.pack.Final == nil {
 		g.finish()
 		return
 	}
@@ -455,6 +568,10 @@ func (g *game) advance(now time.Time) {
 }
 
 func (g *game) startRound(now time.Time) {
+	if g.roundIdx+1 == len(g.pack.Rounds) {
+		g.startFinal(now)
+		return
+	}
 	g.roundIdx++
 	g.resetGrid()
 	g.phase = proto.PhasePick
@@ -478,6 +595,9 @@ func (g *game) winners() []string {
 		if p.score > best {
 			best = p.score
 		}
+	}
+	if g.pack != nil && g.pack.Final != nil && best <= 0 {
+		return nil
 	}
 	var ids []string
 	for _, p := range g.players {
